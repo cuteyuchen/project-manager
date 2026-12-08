@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### 修复
+
+- 修复从 Git 变更列表、编辑器页签或文件搜索打开文件后，左侧文件树不定位当前文件的问题：自动展开目录、选中并滚动到目标文件，嵌套子项目以及 `.github`、`node_modules` 等默认隐藏目录中的文件同样可定位。
+- 修复 Git 差异视图中长代码行超出可视区域时无法横向滚动查看的问题：所有变更区块按最长行等宽展示并共用同一条横向滚动条，暂存/丢弃区块按钮固定在可视区右侧。
+- 修复切换到 Git、控制台等页签后偶发的非阻塞错误 `Cannot read properties of undefined (reading 'isText')`：编辑器隐藏时不再执行无意义的坐标换算。
+- 修复应用内执行 `pnpm install` / `i` / `add` 时，因 node_modules 需要重建且无终端可确认而直接中止（`ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`）的问题：自动追加 `--config.confirm-modules-purge=false`，Tauri 端与 uTools / ZTools 插件端行为一致。
+
 ## v1.10.3 - 2026-11-25
 
 ### 新功能
