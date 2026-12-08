@@ -183,6 +183,8 @@ async function openInEditor(file: GitFileStatus) {
     }
     const opening = editorStore.openFile(props.project, file.path);
     projectStore.requestRightTab('editor', props.project.id);
+    // 同一文件重复打开时 activePath 不变，编辑器侧不会再次触发定位，这里显式请求一次
+    projectStore.requestExplorerReveal(props.project.id, file.path);
     await opening;
   } catch (e) {
     showPersistentGitError(String(e));

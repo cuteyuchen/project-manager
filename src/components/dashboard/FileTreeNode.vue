@@ -7,14 +7,9 @@ import { useProjectStore } from '../../stores/project';
 import { getFileIconClass } from '../../utils/fileTypes';
 import { joinAbsolutePath, joinWorkspacePath, pathsEqual } from '../../utils/workspacePath';
 import { explorerStateVersion, isExplorerExpanded, setExplorerExpanded } from '../../utils/workspaceExplorerState';
+import { isExplorerEntryVisible } from '../../utils/explorerVisibility';
 import ProjectExplorerNode from './ProjectExplorerNode.vue';
 import type { ExplorerContextPayload, ExplorerProjectAction } from './ProjectExplorerNode.vue';
-
-const HIDDEN_DIRS = new Set([
-  'node_modules', 'dist', 'build', 'out', 'target', 'coverage', 'vendor', '.next', '.nuxt',
-  '.cache', '.gradle', '.idea', '__pycache__',
-]);
-const COMMON_CONFIG = /^(\.env(?:\..*)?|\.gitignore|\.editorconfig|\.npmrc|\.nvmrc|\.prettierrc|\.eslintrc|\.gitattributes|\.gitmodules|\.dockerignore|\.prettierignore|\.eslintignore|\.stylelintignore)$/i;
 
 const props = defineProps<{
   project: Project;
@@ -45,7 +40,14 @@ const children = ref<{ name: string; isDirectory: boolean; size?: number }[]>([]
 const loading = ref(false);
 const loaded = ref(false);
 const fullPath = computed(() => props.relativePath);
-const selected = computed(() => props.selectedFileKey === `${props.project.id}:${props.relativePath}`);
+// 选中比较走平台路径规则：Windows 下 git 给出的路径大小写可能与磁盘不一致
+const selected = computed(() => {
+  const key = props.selectedFileKey;
+  if (!key) return false;
+  const separator = key.indexOf(':');
+  if (separator < 0 || key.slice(0, separator) !== props.project.id) return false;
+  return pathsEqual(key.slice(separator + 1), props.relativePath);
+});
 const nodeKey = computed(() => `dir:${props.project.id}:${props.relativePath}`);
 const expanded = computed(() => {
   void explorerStateVersion.value;
@@ -57,12 +59,9 @@ const registeredProject = computed(() => {
     return project.parentId === props.project.id && pathsEqual(project.path, target);
   }) || null;
 });
-const visibleChildren = computed(() => children.value.filter(entry => {
-  if (entry.name === '.git') return false;
-  if (!props.showHeavy && entry.isDirectory && HIDDEN_DIRS.has(entry.name.toLowerCase())) return false;
-  if (!props.showHidden && entry.name.startsWith('.') && !COMMON_CONFIG.test(entry.name)) return false;
-  return true;
-}));
+const visibleChildren = computed(() => children.value.filter(entry =>
+  isExplorerEntryVisible(entry, { showHidden: props.showHidden, showHeavy: props.showHeavy }),
+));
 const status = computed(() => {
   const path = props.relativePath.replace(/\\/g, '/');
   return props.gitStatusMap?.get(path);

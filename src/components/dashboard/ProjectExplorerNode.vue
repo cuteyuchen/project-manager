@@ -10,13 +10,8 @@ import { getCustomCommandDisplayName, getProjectCommandRunId } from '../../utils
 import { resolveProjectQuickCommands } from '../../utils/projectQuickCommands';
 import { shouldAppendLogicalExplorerChild } from '../../utils/workspacePath';
 import { explorerStateVersion, isExplorerExpanded, setExplorerExpanded } from '../../utils/workspaceExplorerState';
+import { isExplorerEntryVisible } from '../../utils/explorerVisibility';
 import FileTreeNode from './FileTreeNode.vue';
-
-const HIDDEN_DIRS = new Set([
-  'node_modules', 'dist', 'build', 'out', 'target', 'coverage', 'vendor', '.next', '.nuxt',
-  '.cache', '.gradle', '.idea', '__pycache__',
-]);
-const COMMON_CONFIG = /^(\.env(?:\..*)?|\.gitignore|\.editorconfig|\.npmrc|\.nvmrc|\.prettierrc|\.eslintrc|\.gitattributes|\.gitmodules|\.dockerignore|\.prettierignore|\.eslintignore|\.stylelintignore)$/i;
 
 export interface ExplorerContextPayload {
   kind: 'project' | 'file';
@@ -61,12 +56,9 @@ const expanded = computed(() => {
   return isExplorerExpanded(props.workspaceRootId, nodeKey.value, props.depth === 0);
 });
 const children = computed(() => projectStore.getChildren(props.project.id));
-const visibleEntries = computed(() => entries.value.filter(entry => {
-  if (entry.name === '.git') return false;
-  if (!props.showHeavy && entry.isDirectory && HIDDEN_DIRS.has(entry.name.toLowerCase())) return false;
-  if (!props.showHidden && entry.name.startsWith('.') && !COMMON_CONFIG.test(entry.name)) return false;
-  return true;
-}));
+const visibleEntries = computed(() => entries.value.filter(entry =>
+  isExplorerEntryVisible(entry, { showHidden: props.showHidden, showHeavy: props.showHeavy }),
+));
 /** 路径落在当前项目文件系统子树内的注册子项目由目录节点渲染，不再额外追加 logical child。 */
 const logicalChildren = computed(() =>
   children.value.filter(child => shouldAppendLogicalExplorerChild(props.project.path, child.path)),

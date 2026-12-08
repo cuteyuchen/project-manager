@@ -20,11 +20,15 @@ import { editorLanguageExtension, type EditorLanguage } from '../../utils/editor
 import { editorHighlightExtension } from '../../utils/editorHighlight';
 import { areLineMarkersEqual, type EditorLineMarkers } from '../../utils/editorGitMarkers';
 import { createFileLinksExtension } from '../../utils/editorFileLinks';
+import { installEditorViewPosAtCoordsGuard } from '../../utils/editorViewGuard';
 import {
   createEditorAutocompleteExtension,
   completionKeymap,
   closeBracketsKeymap,
 } from '../../utils/editorAutocomplete';
+
+// KeepAlive 缓存编辑器页签时，CodeMirror 的延时回调仍可能在隐藏状态下做坐标换算并崩溃
+installEditorViewPosAtCoordsGuard();
 
 class GitGutterMarker extends GutterMarker {
   constructor(className: string) {

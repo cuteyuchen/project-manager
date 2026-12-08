@@ -6,6 +6,7 @@ import {
   normalizeWorkspaceRelativePath,
   pathCompareModeForPlatform,
   pathsEqual,
+  relativePathUnder,
   remapWorkspaceRelativePath,
   shouldAppendLogicalExplorerChild,
 } from '../src/utils/workspacePath';
@@ -67,5 +68,17 @@ assert.notEqual(
 );
 
 assert.equal(normalizeWorkspaceRelativePath('a/./b'), 'a/b');
+
+/***********************子项目相对路径（Explorer 定位用）*********************/
+
+assert.equal(relativePathUnder('/repo/root', '/repo/root/packages/frontend', 'sensitive'), 'packages/frontend');
+assert.equal(
+  relativePathUnder('C:\\repo\\Root', 'c:\\repo\\root\\packages\\ui', 'insensitive'),
+  'packages/ui',
+  '大小写不同也必须能算出位于父项目内的相对路径，且保留子项目原始大小写',
+);
+assert.equal(relativePathUnder('/repo/root', '/repo/root', 'sensitive'), null);
+assert.equal(relativePathUnder('/repo/root', '/other/frontend', 'sensitive'), null);
+assert.equal(relativePathUnder('/repo/root', '/repo/root-backup/ui', 'sensitive'), null);
 
 console.log('workspacePath tests passed');

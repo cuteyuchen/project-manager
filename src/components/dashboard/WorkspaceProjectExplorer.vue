@@ -19,8 +19,9 @@ import {
   WORKSPACE_EXPLORER_MAX_WIDTH,
   WORKSPACE_EXPLORER_MIN_WIDTH,
 } from '../../utils/workspaceExplorerLayout';
-import { joinAbsolutePath, joinWorkspacePath, normalizeWorkspaceRelativePath, parentWorkspacePath } from '../../utils/workspacePath';
+import { joinAbsolutePath, joinWorkspacePath, normalizeWorkspaceRelativePath, parentWorkspacePath, relativePathUnder } from '../../utils/workspacePath';
 import { cleanupRemovedExplorerProjects, setExplorerExpanded } from '../../utils/workspaceExplorerState';
+import { explorerVisibilityForPath } from '../../utils/explorerVisibility';
 import { notifyProjectFilesChanged } from '../../utils/projectFilesChanged';
 import ProjectExplorerNode, { type ExplorerContextPayload, type ExplorerProjectAction } from './ProjectExplorerNode.vue';
 
@@ -65,6 +66,9 @@ async function refreshExplorer(): Promise<void> {
   }
 }
 const selectedFileKey = ref<string | null>(null);
+/** 定位请求序号：连续 reveal 时丢弃过期的等待，避免旧请求把列表滚到错位置 */
+let revealToken = 0;
+const treeRef = useTemplateRef<HTMLElement>('treeRef');
 const contextMenuRef = useTemplateRef<HTMLElement>('contextMenuRef');
 const contextMenu = ref<{ x: number; y: number; payload: ExplorerContextPayload } | null>(null);
 const contextMenuStyle = ref({ left: '0px', top: '0px' });
@@ -193,6 +197,7 @@ watch(() => settingsStore.settings.workspaceExplorerWidth, value => {
 
 watch(() => props.selectedProjectId, value => expandTargetAncestors(value), { immediate: true });
 watch(() => props.rootId, () => {
+  revealToken += 1;
   selectedFileKey.value = null;
   contextMenu.value = null;
   refreshToken.value += 1;
@@ -219,12 +224,27 @@ function expandPathForReveal(projectId: string, relativePath: string): void {
   // 展开从根到目标项目的祖先链
   let current: Project | undefined = projectById(projectId) || undefined;
   const chain: Project[] = [];
-  while (current && chain.length < 16) {
+  const seen = new Set<string>();
+  while (current && !seen.has(current.id) && chain.length < 16) {
+    seen.add(current.id);
     chain.unshift(current);
     current = current.parentId ? projectById(current.parentId) || undefined : undefined;
   }
   for (const node of chain) {
     setExplorerExpanded(rootKey, `project:${node.id}`, true);
+  }
+  // 物理目录下的子项目由目录节点渲染，需要逐级展开父项目中的目录才能露出项目行
+  for (let i = 1; i < chain.length; i += 1) {
+    const parent = chain[i - 1];
+    const child = chain[i];
+    if (!parent || !child) continue;
+    const relative = relativePathUnder(parent.path, child.path);
+    if (!relative) continue;
+    let projectAcc = '';
+    for (const segment of relative.split('/').filter(Boolean)) {
+      projectAcc = projectAcc ? `${projectAcc}/${segment}` : segment;
+      setExplorerExpanded(rootKey, `dir:${parent.id}:${projectAcc}`, true);
+    }
   }
   // 展开目标文件所在目录前缀
   const parts = relativePath.replace(/\\/g, '/').split('/').filter(Boolean);
@@ -235,23 +255,57 @@ function expandPathForReveal(projectId: string, relativePath: string): void {
   }
 }
 
-async function applyExplorerReveal(projectId: string, relativePath: string): Promise<void> {
+/** 目标路径落在默认隐藏/重目录里时，自动打开对应显示开关，否则行永远不会被渲染 */
+function ensureRevealVisibility(relativePath: string): void {
+  const required = explorerVisibilityForPath(relativePath);
+  if (required.showHidden && !showHidden.value) showHidden.value = true;
+  if (required.showHeavy && !showHeavy.value) showHeavy.value = true;
+}
+
+/** 展开是逐层异步 readDir，行出现的时间不确定，按帧轮询直到超时 */
+async function waitForRevealedRow(token: number, timeout = 2000): Promise<HTMLElement | null> {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (token !== revealToken) return null;
+    // 先等一次渲染：否则会先命中上一次选中、尚未移除 is-selected 的旧行
+    await nextTick();
+    const row = treeRef.value?.querySelector<HTMLElement>('.explorer-file-row.is-selected');
+    if (row) return row;
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  return null;
+}
+
+/** 只在行不可见时滚动，避免用户双击已可见文件时列表跳动 */
+function scrollRevealedRowIntoView(row: HTMLElement): void {
+  const container = treeRef.value;
+  if (!container) return;
+  const rowRect = row.getBoundingClientRect();
+  const containerRect = container.getBoundingClientRect();
+  if (rowRect.top >= containerRect.top && rowRect.bottom <= containerRect.bottom) return;
+  const offset = rowRect.top - containerRect.top;
+  container.scrollTop += offset - container.clientHeight / 2 + rowRect.height / 2;
+}
+
+async function applyExplorerReveal(projectId: string, rawRelativePath: string): Promise<void> {
   const target = projectById(projectId);
-  if (!target) return;
+  if (!target || !rootProject.value) return;
+  const relativePath = rawRelativePath.replace(/\\/g, '/').replace(/^\.\//, '');
+  const token = ++revealToken;
   if (target.id !== props.selectedProjectId) emit('selectProject', target);
+  ensureRevealVisibility(relativePath);
   expandPathForReveal(projectId, relativePath);
   selectFile(target, relativePath);
-  // 展开会触发多层异步 readDir，多等几帧再滚入视野
-  for (let i = 0; i < 6; i += 1) {
-    await nextTick();
-    await new Promise(resolve => setTimeout(resolve, 30));
-    const tree = document.querySelector('.workspace-project-explorer .explorer-tree');
-    const row = tree?.querySelector<HTMLElement>('.explorer-row.is-selected');
-    if (row) {
-      row.scrollIntoView({ block: 'nearest' });
-      return;
-    }
-  }
+  const row = await waitForRevealedRow(token);
+  if (!row) return;
+  scrollRevealedRowIntoView(row);
+}
+
+function consumePendingReveal(): void {
+  if (projectStore.requestedRevealToken <= 0) return;
+  const request = projectStore.consumeExplorerReveal();
+  if (!request) return;
+  void applyExplorerReveal(request.projectId, request.relativePath);
 }
 
 watch(() => projectStore.requestedRevealToken, () => {
@@ -517,6 +571,8 @@ onMounted(() => {
   document.addEventListener('scroll', closeOnViewportChange, true);
   document.addEventListener('keydown', handleKeydown, true);
   window.addEventListener('resize', closeOnViewportChange);
+  // 进入工作区前（例如主页）就已经请求过定位时，挂载后补一次
+  consumePendingReveal();
 });
 
 onUnmounted(() => {
@@ -548,7 +604,7 @@ onUnmounted(() => {
       </button>
     </div>
     <div v-if="!rootProject" class="app-text-body flex min-h-0 flex-1 items-center justify-center text-slate-400">项目不存在</div>
-    <div v-else class="explorer-tree min-h-0 flex-1 overflow-y-auto py-1 custom-scrollbar">
+    <div v-else ref="treeRef" class="explorer-tree min-h-0 flex-1 overflow-y-auto py-1 custom-scrollbar">
       <ProjectExplorerNode
         :key="`${rootProject.id}:${refreshToken}`"
         :project="rootProject"

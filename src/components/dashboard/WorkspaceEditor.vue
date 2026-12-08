@@ -48,6 +48,30 @@ function documentForKey(key: string): WorkspaceDocument | null {
   return session.value.documents[key] || null;
 }
 
+/**
+ * 左侧文件树跟随当前编辑文档。
+ *
+ * 所有打开入口（资源管理器、Git 面板、文件/全文搜索、会话恢复）最终都会写
+ * session.activePath，所以这里以「当前文档」为唯一信号统一发起定位，
+ * 避免每个入口各自埋点、漏掉新入口。
+ */
+function revealActiveDocument(): void {
+  const document = activeDocument.value;
+  if (!document) return;
+  projectStore.requestExplorerReveal(props.project.id, document.relativePath);
+}
+
+/** KeepAlive 缓存的编辑器在后台时不抢文件树，等重新激活再定位 */
+const editorActive = ref(false);
+
+watch(
+  () => activeDocument.value?.relativePath || '',
+  path => {
+    if (!path || !editorActive.value) return;
+    revealActiveDocument();
+  },
+);
+
 function selectTab(key: string): void {
   editorStore.activateDocument(props.project.id, key);
   void checkExternalChanges();
@@ -245,18 +269,23 @@ function unbindFocusListener(): void {
 }
 
 onMounted(() => {
+  editorActive.value = true;
   void bindFocusListener();
   void checkExternalChanges();
 });
 
 onActivated(() => {
+  editorActive.value = true;
   void bindFocusListener();
   void checkExternalChanges();
   window.addEventListener('keydown', handleEditorKeydown, true);
   queueGitLineMarkers(120);
+  // 打开/切回编辑器页时，文件树立即定位到当前正在编辑的文件
+  revealActiveDocument();
 });
 
 onDeactivated(() => {
+  editorActive.value = false;
   unbindFocusListener();
   window.removeEventListener('keydown', handleEditorKeydown, true);
   searchOpen.value = false;
