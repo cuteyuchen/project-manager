@@ -42,6 +42,14 @@ function normalizeChangelogForCommit(changelog) {
         .trim();
 }
 
+/**
+ * plugin-cli 校验的版本标题只接受「## 1.10.4 - YYYY-MM-DD」，
+ * 带 v 前缀会被判定为「缺少标准版本标题」，这里去掉该前缀。
+ */
+function normalizeReleaseHeading(section) {
+    return section.replace(/^##\s+v(?=\d)/i, '## ');
+}
+
 const isDryRun = process.argv.includes('--dry-run');
 if (isDryRun) console.log('\n🧪 DRY RUN MODE — will not actually publish\n');
 
@@ -108,7 +116,7 @@ try {
     );
     fs.writeFileSync(
         path.join(ztoolsPublishRepoDir, 'CHANGELOG.md'),
-        `# 更新日志\n\n${changelogContent.trim()}\n`,
+        `# 更新日志\n\n${normalizeReleaseHeading(changelogContent.trim())}\n`,
         'utf8'
     );
 
