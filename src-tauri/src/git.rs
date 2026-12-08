@@ -1310,6 +1310,9 @@ pub async fn git_apply_hunk(path: String, patch: String, mode: String) -> Result
 const DIFF_BINARY_MARKER: &str = "__BINARY_FILE__";
 const DIFF_TOO_LARGE_MARKER: &str = "__FILE_TOO_LARGE__";
 const DIFF_MAX_FILE_SIZE: u64 = 5 * 1024 * 1024; // 5MB
+/// 补丁正文上限。单文件 5MB 的改动可能生成十几 MB 文本，经 IPC 传到 WebView 后
+/// 会把前端内存与渲染线程压死（大 JSON 尤其明显），超限直接按「文件过大」处理。
+const DIFF_MAX_PATCH_BYTES: usize = 8 * 1024 * 1024; // 8MB
 
 fn image_mime(path: &str) -> Option<&'static str> {
     match Path::new(path)
@@ -1569,11 +1572,46 @@ pub fn git_diff_sync(path: &str, file: Option<&str>, staged: bool) -> Result<Str
     }
     let result = run_git_relaxed(path, &args)?;
 
-    if result.contains("Binary files") && result.contains("differ") {
-        return Ok(DIFF_BINARY_MARKER.to_string());
+    Ok(normalize_patch_output(result))
+}
+
+/// 补丁统一兜底：二进制转标记、超长正文转「文件过大」标记。
+/// 前端只认这两个标记，不会把巨大文本经 IPC 送进 WebView。
+fn normalize_patch_output(patch: String) -> String {
+    if patch.contains("Binary files") && patch.contains("differ") {
+        return DIFF_BINARY_MARKER.to_string();
+    }
+    if patch.len() > DIFF_MAX_PATCH_BYTES {
+        return DIFF_TOO_LARGE_MARKER.to_string();
+    }
+    patch
+}
+
+/// 历史版本没有工作区文件，只能按 blob 体积提前拦截：
+/// 否则 `git show --patch` 会为一个几十 MB 的 JSON 生成同等体量的补丁，直接卡死界面。
+///
+/// 用 `cat-file -s` 直接取两个版本的体积（父提交不存在时按「无此版本」跳过），
+/// 避免为此多跑 rev-parse / rev-list。
+fn commit_diff_source_exceeds_limit(
+    repo_path: &str,
+    hash: &str,
+    file: &str,
+) -> Result<bool, String> {
+    for spec in [format!("{hash}:{file}"), format!("{hash}^:{file}")] {
+        let output = git_command(Some(repo_path), &["cat-file", "-s", &spec])?;
+        if !output.status.success() {
+            continue;
+        }
+        let size = String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse::<u64>()
+            .map_err(|e| format!("Failed to parse Git blob size: {e}"))?;
+        if size > DIFF_MAX_FILE_SIZE {
+            return Ok(true);
+        }
     }
 
-    Ok(result)
+    Ok(false)
 }
 
 #[tauri::command]
@@ -1611,9 +1649,14 @@ pub async fn git_diff_for_ai(path: String) -> Result<String, String> {
     run_git_task(move || git_diff_for_ai_sync(&path)).await
 }
 
+fn git_diff_commit_sync(path: &str, hash: &str) -> Result<String, String> {
+    let patch = run_git_relaxed(path, &["show", "--format=", "--patch", hash])?;
+    Ok(normalize_patch_output(patch))
+}
+
 #[tauri::command]
 pub async fn git_diff_commit(path: String, hash: String) -> Result<String, String> {
-    run_git_task(move || run_git_relaxed(&path, &["show", "--format=", "--patch", &hash])).await
+    run_git_task(move || git_diff_commit_sync(&path, &hash)).await
 }
 
 #[tauri::command]
@@ -2335,16 +2378,22 @@ pub async fn git_commit_files(path: String, hash: String) -> Result<Vec<GitCommi
     .await
 }
 
+fn git_diff_commit_file_sync(path: &str, hash: &str, file: &str) -> Result<String, String> {
+    validate_commit_hash(hash)?;
+    if commit_diff_source_exceeds_limit(path, hash, file)? {
+        return Ok(DIFF_TOO_LARGE_MARKER.to_string());
+    }
+    let patch = run_git_relaxed(path, &["show", "--format=", "--patch", hash, "--", file])?;
+    Ok(normalize_patch_output(patch))
+}
+
 #[tauri::command]
 pub async fn git_diff_commit_file(
     path: String,
     hash: String,
     file: String,
 ) -> Result<String, String> {
-    run_git_task(move || {
-        run_git_relaxed(&path, &["show", "--format=", "--patch", &hash, "--", &file])
-    })
-    .await
+    run_git_task(move || git_diff_commit_file_sync(&path, &hash, &file)).await
 }
 
 #[tauri::command]
@@ -2506,6 +2555,7 @@ mod tests {
     use super::apply_patch_from_stdin;
     use super::build_ignore_pattern;
     use super::clone_branch_args;
+    use super::git_diff_commit_file_sync;
     use super::git_diff_for_ai_sync;
     use super::git_diff_sync;
     use super::git_own_commits_sync;
@@ -2518,6 +2568,7 @@ mod tests {
     use super::run_git;
     use super::run_git_relaxed;
     use super::GitBlobSource;
+    use super::DIFF_TOO_LARGE_MARKER;
     use super::IMAGE_SIDE_MAX_SIZE;
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -3015,6 +3066,52 @@ mod tests {
         assert!(is_image_file_path("assets/large.PNG"));
         assert!(is_image_file_path("assets/icon.ico"));
         assert!(!is_image_file_path("logs/large.txt"));
+    }
+
+    /***********************历史 diff 大文件保护*********************/
+
+    /// 历史版本没有工作区文件，必须靠 blob 体积提前拦截，
+    /// 否则 `git show --patch` 会为大 JSON 生成几十 MB 补丁把界面卡死。
+    #[test]
+    fn commit_diff_blocks_oversized_blob() {
+        let repo_dir = create_temp_repo_dir();
+        setup_repo(&repo_dir);
+        let repo_path = repo_dir.to_string_lossy().to_string();
+
+        write_file(&repo_dir, "small.json", "{\n  \"a\": 1\n}\n");
+        let large_json = format!("{{\"data\":\"{}\"}}\n", "x".repeat(5 * 1024 * 1024 + 1024));
+        write_file(&repo_dir, "large.json", &large_json);
+
+        run_git(&repo_path, &["add", "."]).expect("git add should succeed");
+        run_git(&repo_path, &["commit", "-m", "add json files"])
+            .expect("git commit should succeed");
+        let hash = run_git(&repo_path, &["rev-parse", "HEAD"])
+            .expect("rev-parse should succeed")
+            .trim()
+            .to_string();
+
+        let small_patch = git_diff_commit_file_sync(&repo_path, &hash, "small.json")
+            .expect("small commit diff should succeed");
+        assert!(small_patch.contains("diff --git"));
+        assert!(!small_patch.contains(DIFF_TOO_LARGE_MARKER));
+
+        let blocked = git_diff_commit_file_sync(&repo_path, &hash, "large.json")
+            .expect("oversized commit diff should be guarded instead of failing");
+        assert_eq!(blocked, DIFF_TOO_LARGE_MARKER);
+
+        // 删除大文件同样只存在于父提交里，也要拦住（否则会把整份内容当删除行输出）
+        run_git(&repo_path, &["rm", "--quiet", "large.json"]).expect("git rm should succeed");
+        run_git(&repo_path, &["commit", "-m", "remove large json"])
+            .expect("git commit should succeed");
+        let delete_hash = run_git(&repo_path, &["rev-parse", "HEAD"])
+            .expect("rev-parse should succeed")
+            .trim()
+            .to_string();
+        let deleted = git_diff_commit_file_sync(&repo_path, &delete_hash, "large.json")
+            .expect("deleted oversized diff should be guarded");
+        assert_eq!(deleted, DIFF_TOO_LARGE_MARKER);
+
+        let _ = fs::remove_dir_all(&repo_dir);
     }
 
     /***********************自己的提交按身份与日期过滤*********************/

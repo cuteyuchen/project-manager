@@ -558,6 +558,26 @@ html.dark .git-module {
   min-width: 100%;
 }
 
+.git-module .git-diff-notice {
+  /* 横向滚动时提示条贴在可视区左侧，不会跟着内容滚走 */
+  position: sticky;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--git-warning) 34%, transparent);
+  border-radius: var(--git-radius);
+  background: color-mix(in srgb, var(--git-warning) 10%, var(--git-panel-soft));
+  color: var(--git-text-secondary);
+  font-family: var(--app-font-ui, inherit);
+  font-size: var(--app-font-meta);
+  line-height: 1.5;
+}
+
 .git-module .git-diff-hunk {
   /* clip 只裁圆角、不建立滚动容器，hunk header 的操作区才能相对 body 做 sticky */
   overflow: clip;

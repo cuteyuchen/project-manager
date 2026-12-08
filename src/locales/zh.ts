@@ -1104,6 +1104,8 @@ export default {
     selectFileToView: '选择文件以查看差异',
     binaryFileNoDiff: '二进制文件不支持显示差异',
     fileTooLargeNoDiff: '文件过大不支持显示差异',
+    diffTruncated: '差异内容过长，仅显示前 {lines} 行；该文件过大，暂不支持按区块操作',
+    diffLineClamped: '部分超长行已截断显示',
     binaryFile: '二进制文件',
     binaryAdded: '新增',
     binaryDeleted: '删除',

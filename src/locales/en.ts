@@ -1102,6 +1102,8 @@ export default {
     selectFileToView: 'Select a file to view diff',
     binaryFileNoDiff: 'Binary file - diff not available',
     fileTooLargeNoDiff: 'File too large - diff not available',
+    diffTruncated: 'Diff is very long - showing the first {lines} lines; hunk actions are disabled',
+    diffLineClamped: 'Some very long lines are truncated',
     binaryFile: 'Binary file',
     binaryAdded: 'Added',
     binaryDeleted: 'Deleted',
