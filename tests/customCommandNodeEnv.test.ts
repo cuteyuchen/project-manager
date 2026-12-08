@@ -156,8 +156,13 @@ const helperNames = [
   'filterPathEntries',
   'buildCommandEnv',
   'resolvePmCli',
+  'isPnpmToken',
+  'withNonInteractiveInstallFlag',
 ];
-const helpers = helperNames.map(name => functionSource(preload, name)).join('\n');
+// 非函数常量不在 functionSource 的提取范围里，需一起注入沙箱
+const pnpmInstallSubcommands = preload.match(/^const PNPM_INSTALL_SUBCOMMANDS = .*$/m)?.[0] || '';
+assert.ok(pnpmInstallSubcommands, 'preload.js 中未找到 PNPM_INSTALL_SUBCOMMANDS');
+const helpers = [pnpmInstallSubcommands, ...helperNames.map(name => functionSource(preload, name))].join('\n');
 const pluginCommand = findNode(preload, node =>
   ts.isPropertyAssignment(node) && node.name.getText() === 'runCustomCommand',
 ).getText();

@@ -342,6 +342,51 @@ fn preflight_build_command(command: &str, project_path: &str) -> Result<(), Stri
     }
 }
 
+/// pnpm 只有在 node_modules 里的 `.modules.yaml` 与当前 store / 虚拟 store 不一致时，
+/// 才会要求「清空 node_modules 重装」。这个确认依赖 TTY：Runner 的 stdin 是管道，
+/// pnpm 会直接以 ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY 退出，安装命令必然失败。
+/// pnpm 10 不读取 npm_config_* 环境变量中的这一项（实测无效），只能用 CLI 开关关掉确认，
+/// 让 pnpm 按终端里的默认答案继续（清空后重装），而不是直接中止。
+fn with_noninteractive_install_flag(command: &str) -> Option<String> {
+    if !is_pnpm_install_command(command) {
+        return None;
+    }
+    Some(format!(
+        "{} --config.confirm-modules-purge=false",
+        command.trim_end()
+    ))
+}
+
+/// 仅对「单独一条 pnpm install / i / add」生效：组合命令里追加参数会插到错误位置。
+fn is_pnpm_install_command(command: &str) -> bool {
+    if command.contains(|c| matches!(c, '&' | '|' | ';' | '>' | '<')) {
+        return false;
+    }
+    let tokens: Vec<&str> = command.split_whitespace().collect();
+    let Some(index) = tokens.iter().position(|token| is_pnpm_token(token)) else {
+        return false;
+    };
+    tokens[index + 1..]
+        .iter()
+        .find(|token| !token.starts_with('-'))
+        .map(|token| token.trim_matches('"'))
+        .is_some_and(|sub| matches!(sub, "install" | "i" | "add"))
+}
+
+/// 兼容裸命令、`.cmd` shim、corepack 的 pnpm.js 以及 nvm 目录下的 pnpm.cjs。
+fn is_pnpm_token(token: &str) -> bool {
+    let path = token.trim_matches(|c| c == '"' || c == '\'');
+    let name = path
+        .rsplit(|c| c == '/' || c == '\\')
+        .next()
+        .unwrap_or(path)
+        .to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "pnpm" | "pnpm.cmd" | "pnpm.exe" | "pnpm.js" | "pnpm.cjs"
+    )
+}
+
 fn spawn_output_reader<R: Read + Send + 'static>(
     app: AppHandle,
     command_key: String,
@@ -1147,6 +1192,12 @@ pub fn run_custom_command(
     // 不要把 cmd 的“不是内部或外部命令”抛给用户
     preflight_build_command(&command, &path)?;
 
+    // 见 with_noninteractive_install_flag：pnpm 在无终端时遇到需要重建 node_modules 会直接中止
+    let (command, install_flag_appended) = match with_noninteractive_install_flag(&command) {
+        Some(adjusted) => (adjusted, true),
+        None => (command, false),
+    };
+
     // Setup Log File
     let base_log_dir = if let Ok(exe_path) = std::env::current_exe() {
         if let Some(parent) = exe_path.parent() {
@@ -1240,6 +1291,26 @@ pub fn run_custom_command(
 
     if let Ok(mut manager) = log_manager.lock() {
         manager.append(format!("Executing: {}", command));
+    }
+
+    // 让用户知道 node_modules 可能被清空重建，避免安装时目录"突然消失"的困惑
+    if install_flag_appended {
+        let notice = "已关闭 pnpm 的 node_modules 重建确认：无终端环境下 pnpm 会直接中止，这里改为自动清空重装";
+        let _ = app.emit(
+            "project-output",
+            serde_json::json!({
+                "id": command_key.clone(),
+                "commandKey": command_key.clone(),
+                "sessionId": session_id.clone(),
+                "stream": "stdout",
+                "type": "stdout",
+                "data": format!("[Runner] {}", notice),
+                "partial": false
+            }),
+        );
+        if let Ok(mut manager) = log_manager.lock() {
+            manager.append(format!("[Runner] {}", notice));
+        }
     }
 
     let mut child = command_builder.spawn().map_err(|e| e.to_string())?;
@@ -2630,6 +2701,46 @@ pub fn resolve_pm(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /***********************pnpm 安装的非交互适配*********************/
+    #[test]
+    fn pnpm_install_gets_noninteractive_purge_flag() {
+        assert_eq!(
+            with_noninteractive_install_flag("pnpm install").as_deref(),
+            Some("pnpm install --config.confirm-modules-purge=false")
+        );
+        // 内置安装命令走的是解析后的 PM 入口（corepack js / nvm cjs）
+        assert_eq!(
+            with_noninteractive_install_flag(
+                "\"D:\\nvm\\v24.14.1\\node.exe\" \"D:\\nvm\\v24.14.1\\node_modules\\corepack\\dist\\pnpm.js\" install"
+            )
+            .as_deref(),
+            Some(
+                "\"D:\\nvm\\v24.14.1\\node.exe\" \"D:\\nvm\\v24.14.1\\node_modules\\corepack\\dist\\pnpm.js\" install --config.confirm-modules-purge=false"
+            )
+        );
+        assert!(with_noninteractive_install_flag("pnpm i").is_some());
+        assert!(with_noninteractive_install_flag("pnpm add lodash").is_some());
+        assert!(with_noninteractive_install_flag("pnpm.cmd install").is_some());
+    }
+
+    #[test]
+    fn non_pnpm_or_compound_commands_are_untouched() {
+        for command in [
+            "npm install",
+            "yarn install",
+            "pnpm run dev",
+            "pnpm dlx foo",
+            "pnpm install && pnpm build",
+            "pnpm install | tee log.txt",
+        ] {
+            assert_eq!(
+                with_noninteractive_install_flag(command),
+                None,
+                "不应改写：{command}"
+            );
+        }
+    }
 
     /***********************自定义命令运行环境*********************/
     #[test]

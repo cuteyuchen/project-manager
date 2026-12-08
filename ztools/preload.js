@@ -916,6 +916,32 @@ function buildCommandEnv(nodePath, pmNodePath) {
     return env;
 }
 
+const PNPM_INSTALL_SUBCOMMANDS = new Set(['install', 'i', 'add']);
+
+function isPnpmToken(token) {
+    const cleaned = String(token || '').replace(/^["']+|["']+$/g, '');
+    const name = cleaned.split(/[\\/]/).pop().toLowerCase();
+    return ['pnpm', 'pnpm.cmd', 'pnpm.exe', 'pnpm.js', 'pnpm.cjs'].includes(name);
+}
+
+/**
+ * pnpm 发现 node_modules 的 store 与当前 store 不一致时，会要求交互确认清空重装。
+ * 插件端同样没有 TTY，pnpm 会以 ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY 直接失败，
+ * 所以给「单独一条 pnpm install / i / add」补上关闭确认的开关。
+ */
+function withNonInteractiveInstallFlag(command) {
+    const raw = String(command || '');
+    // 组合命令里追加参数会插到错误位置，保持原样
+    if (/[&|;<>]/.test(raw)) return raw;
+    const tokens = raw.trim().split(/\s+/);
+    const index = tokens.findIndex(isPnpmToken);
+    if (index === -1) return raw;
+    const sub = tokens.slice(index + 1).find(token => !token.startsWith('-'));
+    const subName = String(sub || '').replace(/^["']+|["']+$/g, '');
+    if (!PNPM_INSTALL_SUBCOMMANDS.has(subName)) return raw;
+    return `${raw.trimEnd()} --config.confirm-modules-purge=false`;
+}
+
 /** 从真实包元数据定位 CLI，绕过引用已删除 Node 版本的 Corepack shim。 */
 function resolvePmCli(nodeDir, pm) {
     const roots = [path.join(nodeDir, 'node_modules'), path.join(path.dirname(nodeDir), 'lib', 'node_modules')];
@@ -1904,7 +1930,8 @@ window.services = {
     runCustomCommand: async (commandKey, sessionId, projectPath, command, nodePath, pmNodePath) => {
         if (processes.has(commandKey)) throw new Error('Already running');
 
-        const child = spawn(command, {
+        const effectiveCommand = withNonInteractiveInstallFlag(command);
+        const child = spawn(effectiveCommand, {
             cwd: projectPath,
             shell: true,
             env: buildCommandEnv(nodePath, pmNodePath),
