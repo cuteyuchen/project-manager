@@ -552,8 +552,15 @@ html.dark .git-module {
   line-height: var(--app-line-height-console);
 }
 
+.git-module .git-diff-hunks {
+  /* 统一按最长行撑开：横向滚动交给 .git-diff-body，多个 hunk 等宽且并列对齐 */
+  width: max-content;
+  min-width: 100%;
+}
+
 .git-module .git-diff-hunk {
-  overflow: hidden;
+  /* clip 只裁圆角、不建立滚动容器，hunk header 的操作区才能相对 body 做 sticky */
+  overflow: clip;
   margin-bottom: 10px;
   border: 1px solid var(--git-border);
   border-radius: var(--git-radius-lg);
@@ -600,6 +607,11 @@ html.dark .git-module {
   gap: 4px;
   margin-left: auto;
   flex-shrink: 0;
+  /* 长行把 hunk 撑宽后，操作按钮仍贴在可视区右侧，不必横向滚动才能点到 */
+  position: sticky;
+  right: 0;
+  padding-left: 10px;
+  background: color-mix(in srgb, var(--git-accent) 5%, var(--git-panel-soft));
 }
 
 .git-module .git-diff-hunk-action {

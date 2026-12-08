@@ -332,59 +332,61 @@ const binaryChangeLabel = computed(() => {
           </div>
           <pre class="m-0 p-2 overflow-auto whitespace-pre-wrap">{{ rawDiffLines.join('\n') }}</pre>
         </div>
-        <div
-          v-for="(hunk, hunkIndex) in parsedHunks"
-          :key="hunkIndex"
-          class="git-diff-hunk"
-        >
-          <div class="git-diff-hunk-header">
-            <span class="truncate">{{ hunk.header }}</span>
-            <div v-if="selection.source === 'worktree'" class="git-diff-hunk-actions">
-              <button
-                v-if="!selection.staged"
-                type="button"
-                class="git-diff-hunk-action is-stage"
-                :disabled="reverting"
-                @click="applyHunk(hunk, 'stage')"
-              >
-                {{ t('git.stageHunk') }}
-              </button>
-              <button
-                v-if="!selection.staged"
-                type="button"
-                class="git-diff-hunk-action is-discard"
-                :disabled="reverting"
-                @click="applyHunk(hunk, 'discard')"
-              >
-                {{ t('git.discardHunk') }}
-              </button>
-              <button
-                v-else
-                type="button"
-                class="git-diff-hunk-action is-unstage"
-                :disabled="reverting"
-                @click="applyHunk(hunk, 'unstage')"
-              >
-                {{ t('git.unstageHunk') }}
-              </button>
+        <div v-else class="git-diff-hunks">
+          <div
+            v-for="(hunk, hunkIndex) in parsedHunks"
+            :key="hunkIndex"
+            class="git-diff-hunk"
+          >
+            <div class="git-diff-hunk-header">
+              <span class="truncate">{{ hunk.header }}</span>
+              <div v-if="selection.source === 'worktree'" class="git-diff-hunk-actions">
+                <button
+                  v-if="!selection.staged"
+                  type="button"
+                  class="git-diff-hunk-action is-stage"
+                  :disabled="reverting"
+                  @click="applyHunk(hunk, 'stage')"
+                >
+                  {{ t('git.stageHunk') }}
+                </button>
+                <button
+                  v-if="!selection.staged"
+                  type="button"
+                  class="git-diff-hunk-action is-discard"
+                  :disabled="reverting"
+                  @click="applyHunk(hunk, 'discard')"
+                >
+                  {{ t('git.discardHunk') }}
+                </button>
+                <button
+                  v-else
+                  type="button"
+                  class="git-diff-hunk-action is-unstage"
+                  :disabled="reverting"
+                  @click="applyHunk(hunk, 'unstage')"
+                >
+                  {{ t('git.unstageHunk') }}
+                </button>
+              </div>
             </div>
+            <table class="git-diff-table">
+              <tbody>
+                <tr
+                  v-for="(line, i) in hunk.lines"
+                  :key="i"
+                  :class="{
+                    'is-add': line.type === 'add',
+                    'is-del': line.type === 'del',
+                  }"
+                >
+                  <td class="git-diff-ln">{{ line.oldNum || '' }}</td>
+                  <td class="git-diff-ln">{{ line.newNum || '' }}</td>
+                  <td class="git-diff-code">{{ line.content }}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-          <table class="git-diff-table">
-            <tbody>
-              <tr
-                v-for="(line, i) in hunk.lines"
-                :key="i"
-                :class="{
-                  'is-add': line.type === 'add',
-                  'is-del': line.type === 'del',
-                }"
-              >
-                <td class="git-diff-ln">{{ line.oldNum || '' }}</td>
-                <td class="git-diff-ln">{{ line.newNum || '' }}</td>
-                <td class="git-diff-code">{{ line.content }}</td>
-              </tr>
-            </tbody>
-          </table>
         </div>
       </div>
     </template>
