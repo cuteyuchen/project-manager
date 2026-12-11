@@ -976,6 +976,7 @@ export default {
     fetchSuccess: 'Fetched successfully',
     pushN: 'Push {count}',
     pullN: 'Pull {count}',
+    remoteBehind: '{count} new commits on remote - pull to update',
     diverged: 'Diverged',
     divergedHint: 'Local and remote each have unique commits — fetch then merge or rebase',
     conflictBadge: 'Conflicts {count}',

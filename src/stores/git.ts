@@ -35,6 +35,12 @@ import { notifyProjectFilesChanged } from '../utils/projectFilesChanged.ts';
 const REPO_CHECK_MAX_AGE = 60_000;
 const SUMMARY_STATUS_MAX_AGE = 15_000;
 const HISTORY_MAX_AGE = 45_000;
+/** 后台检查远程更新的最小间隔（同一仓库）：切换项目、切回前台都会触发一次，靠它压重复 */
+const AUTO_FETCH_MIN_INTERVAL = 3 * 60_000;
+/** 连续失败后的最大退避倍数：离线时不要每轮都硬打网络 */
+const AUTO_FETCH_MAX_BACKOFF = 4;
+/** 单次后台检查的超时：超过就终止，避免认证弹窗/断网把该仓库永久卡住 */
+const AUTO_FETCH_TIMEOUT = 60_000;
 /** 启动瞬间会同时探测多个项目；并发太高时 git 进程可能创建失败，限制同时探测数 */
 const REPO_CHECK_CONCURRENCY = 4;
 /** 探测失败（不是「不是仓库」）后的重试间隔，用完后等下一次交互再试 */
@@ -134,6 +140,15 @@ export const useGitStore = defineStore('git', () => {
   // 失败结果不写进 isGitRepo，否则一次瞬时失败（git 尚未可用、进程创建失败）
   // 会让 Git 模块在整个会话里消失，只能重启恢复。
   const repoCheckFailures = ref<Record<string, boolean>>({});
+
+  /**
+   * 后台远程检查（定时静默 fetch）状态。
+   * 只更新远端跟踪分支，不动工作区，因此可以和用户操作并存；
+   * autoFetchAt 同时充当节流时间戳与列表轮转的「最久未检查」排序依据。
+   */
+  const autoFetchAt = ref<Record<string, number>>({});
+  const autoFetching = ref<Record<string, boolean>>({});
+  const autoFetchFailures = ref<Record<string, number>>({});
 
   // In-flight request dedupe
   const repoCheckTasks = new Map<string, Promise<boolean>>();
@@ -749,9 +764,73 @@ export const useGitStore = defineStore('git', () => {
   async function fetch(projectId: string, path: string, remote?: string): Promise<string> {
     return withOperationLoading(projectId, 'fetch', async (operationId) => {
       const result = await api.gitFetch(path, remote, operationId);
+      // 手动拉过就不必再让后台检查重复跑同一仓库
+      autoFetchAt.value[projectId] = Date.now();
+      autoFetchFailures.value[projectId] = 0;
       await refreshRepositoryState(projectId, path, { includeHistory: true, includeBranches: true });
       return result;
     }, { cancellable: true });
+  }
+
+  /**
+   * 静默检查远程更新：只 `git fetch` 更新远端跟踪分支，不动工作区。
+   *
+   * 与手动 fetch 的区别：不进 operationLoading（不显示加载态、不可取消）、
+   * 失败不弹错（离线 / 无权限 / 远端已删都是常态），同一仓库有最短间隔与失败退避。
+   * 返回 true 表示这一轮确实发起了检查。
+   */
+  async function autoFetch(
+    projectId: string,
+    path: string,
+    options: { force?: boolean } = {},
+  ): Promise<boolean> {
+    if (coldStorage.value) return false;
+    if (autoFetching.value[projectId]) return false;
+    // 用户正在这个项目上做 git 操作（pull/push/commit…）时不要插一脚
+    if (operationLoading.value && activeOperationProjectId.value === projectId) return false;
+
+    let current = summary.value[projectId];
+    if (!current) {
+      await refreshSummary(projectId, path);
+      current = summary.value[projectId];
+    }
+    // 没有远程 / 没有上游分支时，fetch 拿不到有意义的结果
+    if (!current || !current.has_remote) return false;
+
+    const failures = autoFetchFailures.value[projectId] || 0;
+    const backoff = Math.min(2 ** Math.min(failures, 2), AUTO_FETCH_MAX_BACKOFF);
+    const last = autoFetchAt.value[projectId] || 0;
+    if (!(options.force ?? false) && Date.now() - last < AUTO_FETCH_MIN_INTERVAL * backoff) {
+      return false;
+    }
+
+    autoFetching.value[projectId] = true;
+    // 先占时间戳：项目快速来回切换时不会重复发起同一仓库的检查
+    autoFetchAt.value[projectId] = Date.now();
+    // 后台检查必须自己收尾：认证弹窗 / 断网时 git 可能一直不返回，
+    // 超时就终止这次 fetch，避免该仓库此后再也轮不到检查。
+    const operationId = `git-auto-fetch-${projectId}-${Date.now()}`;
+    const watchdog = setTimeout(() => {
+      void api.gitCancelOperation(operationId).catch(() => {});
+    }, AUTO_FETCH_TIMEOUT);
+    try {
+      await api.gitFetch(path, current.remote_name || undefined, operationId);
+      autoFetchFailures.value[projectId] = 0;
+      // 只需要 ahead/behind，刷新 summary 就够，不用重扫工作区文件状态
+      await refreshSummary(projectId, path);
+      return true;
+    } catch {
+      autoFetchFailures.value[projectId] = failures + 1;
+      return false;
+    } finally {
+      clearTimeout(watchdog);
+      autoFetching.value[projectId] = false;
+    }
+  }
+
+  /** 上次后台检查时间，列表轮转时用来挑「最久没检查」的仓库 */
+  function getAutoFetchAt(projectId: string): number {
+    return autoFetchAt.value[projectId] || 0;
   }
 
   async function switchBranch(projectId: string, path: string, branch: string): Promise<string> {
@@ -1246,6 +1325,9 @@ export const useGitStore = defineStore('git', () => {
     prune(summaryStatusLoadedAt.value);
     prune(historyLoadedAt.value);
     prune(aiCommitGenerating.value);
+    prune(autoFetchAt.value);
+    prune(autoFetching.value);
+    prune(autoFetchFailures.value);
     pruneDiffSelections(diffSelections.value, diffSelectionOrder, activeProjectIds);
 
     for (const [projectId, controller] of [...aiCommitControllers.entries()]) {
@@ -1328,6 +1410,8 @@ export const useGitStore = defineStore('git', () => {
     pull,
     push,
     fetch,
+    autoFetch,
+    getAutoFetchAt,
     switchBranch,
     createAndSwitchBranch,
     deleteBranch,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, useTemplateRef } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, onActivated, onDeactivated, nextTick, useTemplateRef } from 'vue';
 import { useProjectStore } from '../stores/project';
 import { useGitStore } from '../stores/git';
 import { useUsageStore } from '../stores/usage';
@@ -32,6 +32,12 @@ import {
 } from '../utils/shortcut.ts';
 import { collectProjectTags, projectMatchesSelectedTags } from '../utils/projectTags';
 import { summarizeGitStatus, type ProjectGitOverview } from '../utils/projectGitOverview';
+import {
+    createGitAutoFetchScheduler,
+    DEFAULT_AUTO_FETCH_INTERVAL_MS,
+    pickStalestAutoFetchTarget,
+    type GitAutoFetchTarget,
+} from '../utils/gitAutoFetch';
 import { notifyProjectFilesChanged } from '../utils/projectFilesChanged';
 import { countProjectHealth, hasEnvironmentIssue } from '../utils/projectHealth';
 import { buildProjectSearchEntry, projectSearchEntryMatches } from '../utils/projectSearch';
@@ -573,7 +579,11 @@ const healthLevelById = computed<Record<string, 'healthy' | 'warn' | 'error' | '
 const gitOverviewById = computed<Record<string, ProjectGitOverview | undefined>>(() => {
     const result: Record<string, ProjectGitOverview | undefined> = {};
     for (const project of projectStore.projects) {
-        const overview = summarizeGitStatus(gitStore.getStatus(project.id), gitStore.isGitRepo[project.id]);
+        const overview = summarizeGitStatus(
+            gitStore.getStatus(project.id),
+            gitStore.isGitRepo[project.id],
+            gitStore.getSummary(project.id),
+        );
         // 非 Git 项目不向一级行传递 overview，避免渲染成「No Git」伪入口。
         if (overview?.isGitRepo) result[project.id] = overview;
     }
@@ -684,6 +694,69 @@ async function refreshRenderedGitStatuses(force = false): Promise<void> {
 watch(renderedProjectIdList, () => {
     void refreshRenderedGitStatuses();
 }, { immediate: true });
+
+/***********************后台检查远程更新*********************/
+// 定时静默 fetch，让「远程有更新」自己冒出来，不用每次打开项目都手动点一次获取。
+// 工作区打开时优先检查当前项目；在列表页则在可见的 Git 项目里轮转，
+// 一轮只检查一个仓库，避免同时打一串网络请求（单仓库还有 store 层的节流与失败退避）。
+function resolveAutoFetchTarget(): GitAutoFetchTarget | null {
+    const activeId = projectStore.activeProjectId;
+    if (activeId) {
+        const active = projectStore.projects.find(project => project.id === activeId);
+        if (active) return { projectId: active.id, path: active.path };
+    }
+
+    const candidates: GitAutoFetchTarget[] = [];
+    for (const projectId of renderedProjectIdList.value) {
+        if (!gitStore.isGitRepo[projectId]) continue;
+        const project = projectStore.projects.find(item => item.id === projectId);
+        if (project) candidates.push({ projectId: project.id, path: project.path });
+    }
+    return pickStalestAutoFetchTarget(candidates, projectId => gitStore.getAutoFetchAt(projectId));
+}
+
+const gitAutoFetchScheduler = createGitAutoFetchScheduler({
+    intervalMs: DEFAULT_AUTO_FETCH_INTERVAL_MS,
+    isVisible: () => !document.hidden,
+    resolveTarget: resolveAutoFetchTarget,
+    onTick: target => gitStore.autoFetch(target.projectId, target.path),
+});
+
+let initialAutoFetchTimer: ReturnType<typeof setTimeout> | null = null;
+
+function handleVisibilityChange(): void {
+    // 最小化/后台期间不计时也没有意义，回来时立刻补一次
+    if (!document.hidden) gitAutoFetchScheduler.nudge();
+}
+
+onMounted(() => {
+    // start 幂等：KeepAlive 下 onActivated 也会调一次，两处都留着以防 Dashboard 被移出缓存
+    gitAutoFetchScheduler.start();
+    // 项目列表与仓库探测是异步的，稍等一拍再检查，避免这一轮直接落空
+    initialAutoFetchTimer = setTimeout(() => gitAutoFetchScheduler.nudge(), 1500);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+});
+
+// Dashboard 在 KeepAlive 里：切到设置/节点等页面只是失活，不会被卸载。
+// 只有真正显示时才跑定时检查，避免在别的页面后台白白拉网络。
+onActivated(() => {
+    gitAutoFetchScheduler.start();
+});
+
+onDeactivated(() => {
+    gitAutoFetchScheduler.stop();
+});
+
+onBeforeUnmount(() => {
+    gitAutoFetchScheduler.stop();
+    if (initialAutoFetchTimer) clearTimeout(initialAutoFetchTimer);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+});
+
+// 打开项目 / 切换子项目时立刻检查一次（store 内部有 3 分钟节流，不会重复请求）
+watch(() => projectStore.activeProjectId, projectId => {
+    if (projectId) gitAutoFetchScheduler.nudge();
+});
 
 /** 待选择层级的新建项目（父项目已入库，等待用户决定挂载哪些子级） */
 const pendingLevelProject = ref<Project | null>(null);

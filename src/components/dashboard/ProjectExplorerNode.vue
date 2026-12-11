@@ -230,6 +230,11 @@ onBeforeUnmount(() => {
       </button>
       <div class="explorer-project-meta">
         <span v-if="running" class="explorer-running-dot" title="运行中" />
+        <span
+          v-if="gitKnown && gitSummary && gitSummary.behind > 0"
+          class="explorer-project-behind"
+          :title="t('git.remoteBehind', { count: gitSummary.behind })"
+        >↓{{ gitSummary.behind }}</span>
         <span v-if="gitKnown && gitDirtyCount > 0" class="explorer-project-dirty">{{ gitDirtyCount }}</span>
         <span v-else-if="gitKnown && gitSummary" class="explorer-project-branch" :title="gitSummary.branch">{{ gitSummary.branch }}</span>
       </div>
@@ -477,6 +482,16 @@ onBeforeUnmount(() => {
 .explorer-project-dirty {
   color: var(--app-warning);
   font-size: var(--app-font-meta);
+}
+/* 远程有新提交：常驻显示，避免用户以为本地已是最新 */
+.explorer-project-behind {
+  flex: 0 0 auto;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--app-primary) 12%, transparent);
+  color: var(--app-primary);
+  font-size: var(--app-font-meta);
+  font-weight: 600;
 }
 .explorer-running-dot {
   width: 6px;

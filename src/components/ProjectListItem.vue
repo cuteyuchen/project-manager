@@ -324,8 +324,13 @@ function handleDelete() {
                     v-if="gitOverview?.isGitRepo"
                     type="button"
                     class="project-git-summary"
-                    :class="{ 'project-git-summary-dirty': !gitOverview.clean }"
-                    :title="t('dashboard.openGitOverview')"
+                    :class="{
+                        'project-git-summary-dirty': !gitOverview.clean,
+                        'project-git-summary-behind': gitOverview.behind > 0,
+                    }"
+                    :title="gitOverview.behind > 0
+                        ? t('git.remoteBehind', { count: gitOverview.behind })
+                        : t('dashboard.openGitOverview')"
                     @click.stop="emit('open-git', project)"
                 >
                     <span>{{ t('git.title') }}</span>
@@ -335,7 +340,8 @@ function handleDelete() {
                         <span v-if="gitOverview.deleted > 0">D{{ gitOverview.deleted }}</span>
                         <span v-if="gitOverview.conflicted > 0" class="project-git-conflict">!{{ gitOverview.conflicted }}</span>
                     </template>
-                    <span v-else-if="gitOverview.isGitRepo">{{ t('dashboard.gitClean') }}</span>
+                    <span v-if="gitOverview.behind > 0" class="project-git-behind">↓{{ gitOverview.behind }}</span>
+                    <span v-if="gitOverview.clean && gitOverview.behind === 0">{{ t('dashboard.gitClean') }}</span>
                 </button>
                 <button
                     v-if="isRunning"
@@ -524,6 +530,14 @@ function handleDelete() {
 .project-git-summary-dirty {
   border-color: color-mix(in srgb, var(--app-warning) 40%, transparent);
   color: var(--app-warning);
+}
+/* 远程有新提交（behind）：用强调色，和工作区的本地改动区分开 */
+.project-git-summary-behind {
+  border-color: color-mix(in srgb, var(--app-primary) 42%, transparent);
+  color: var(--app-primary);
+}
+.project-git-behind {
+  font-weight: 700;
 }
 .project-git-conflict {
   color: var(--app-danger, #ef4444);

@@ -976,6 +976,7 @@ export default {
     fetchSuccess: '获取成功',
     pushN: '推送 {count}',
     pullN: '拉取 {count}',
+    remoteBehind: '远程有 {count} 个新提交，可拉取',
     diverged: '分支已分叉',
     divergedHint: '本地与远程均有独有提交，请先 fetch 后合并或变基',
     conflictBadge: '冲突 {count}',
