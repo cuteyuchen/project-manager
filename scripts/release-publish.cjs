@@ -16,21 +16,27 @@ const {
 function parseArgs(argv) {
     let version = null;
     let dryRun = false;
-    let skipPlugins = false;
+    // 默认只发布桌面版；要连带发 uTools / ZTools 插件时必须显式带 --with-plugins
+    let withPlugins = false;
     for (const arg of argv) {
         if (arg === '--dry-run') {
             dryRun = true;
             continue;
         }
+        if (arg === '--with-plugins') {
+            withPlugins = true;
+            continue;
+        }
+        // 兼容旧调用方式：显式要求跳过插件，等价于现在的默认行为
         if (arg === '--skip-plugins') {
-            skipPlugins = true;
+            withPlugins = false;
             continue;
         }
         if (arg.startsWith('--')) throw new Error(`Unknown release publish argument: ${arg}`);
         if (version) throw new Error(`Only one release version is allowed: ${version}, ${arg}`);
         version = arg;
     }
-    return { version, dryRun, skipPlugins };
+    return { version, dryRun, withPlugins };
 }
 
 function assertPreparedRelease(rootDir, version) {
@@ -49,7 +55,7 @@ function assertPreparedRelease(rootDir, version) {
     return { version: normalizedVersion, tag, consistency };
 }
 
-function publishRelease({ rootDir = ROOT_DIR, version, dryRun = false, skipPlugins = false } = {}) {
+function publishRelease({ rootDir = ROOT_DIR, version, dryRun = false, withPlugins = false } = {}) {
     const normalizedVersion = assertReleaseVersion(version);
     const tag = tagForVersion(normalizedVersion);
 
@@ -81,20 +87,22 @@ function publishRelease({ rootDir = ROOT_DIR, version, dryRun = false, skipPlugi
         label: 'push release commit and tag atomically',
     });
 
-    if (!skipPlugins) {
+    if (withPlugins) {
         runNpmScript('publish:ztools', [], { cwd: rootDir, label: 'ZTools plugin publish' });
     }
 
     console.log(`\nRelease publish complete for ${prepared.tag}.`);
     console.log('GitHub Actions will create the signed GitHub Release from this tag.');
-    if (skipPlugins) console.log('Plugin publish was explicitly skipped.');
+    if (!withPlugins) {
+        console.log('App-only release: plugin publish skipped (pass --with-plugins to include it).');
+    }
     return prepared;
 }
 
 function runPublishCli(argv = process.argv.slice(2)) {
     try {
         const options = parseArgs(argv);
-        if (!options.version) throw new Error('Usage: npm run release:publish -- <version> [--dry-run] [--skip-plugins]');
+        if (!options.version) throw new Error('Usage: npm run release:publish -- <version> [--dry-run] [--with-plugins]');
         return publishRelease({ rootDir: ROOT_DIR, ...options });
     } catch (error) {
         console.error(`\nRelease publish failed: ${error.message}`);

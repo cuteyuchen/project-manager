@@ -22,6 +22,14 @@ assert(
     < publishSource.indexOf("label: 'ZTools plugin publish'"),
   'external plugin publish must happen after the atomic commit/tag push',
 );
+assert(
+  publishSource.includes('withPlugins = false'),
+  '默认只发桌面版：插件发布必须由 --with-plugins 显式开启',
+);
+assert(
+  !publishSource.includes('if (!skipPlugins)'),
+  '插件发布不应再以 skipPlugins 默认为开启',
+);
 
 const releaseWorkflow = readFileSync(join(process.cwd(), '.github/workflows/release.yml'), 'utf8');
 assert(releaseWorkflow.includes("description: 'Existing vX.Y.Z tag to build and release'"));
