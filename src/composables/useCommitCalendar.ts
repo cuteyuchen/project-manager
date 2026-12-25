@@ -15,26 +15,11 @@ import {
 } from '../utils/commitCalendar.ts';
 import type { Project } from '../types.ts';
 
-export interface CommitCalendarSkippedProject {
-  projectId: string;
-  projectName: string;
-  reason: 'not_git' | 'identity_missing' | 'load_failed';
-}
-
-function normalizeSkipReason(error: unknown): CommitCalendarSkippedProject['reason'] {
-  const message = String(error || '').toLowerCase();
-  if (message.includes('identity') || message.includes('user.name') || message.includes('user.email')) {
-    return 'identity_missing';
-  }
-  return 'load_failed';
-}
-
 export function useCommitCalendar() {
   const projectStore = useProjectStore();
   const loading = shallowRef(false);
   const loaded = shallowRef(false);
   const items = shallowRef<CommitCalendarItem[]>([]);
-  const skippedProjects = shallowRef<CommitCalendarSkippedProject[]>([]);
   /** 当前查看的月份范围（默认为本月，可切换到历史月） */
   const range = shallowRef<MonthRange>(resolveCurrentMonthRange());
 
@@ -63,26 +48,9 @@ export function useCommitCalendar() {
     project: Project,
     monthRange: MonthRange,
   ): Promise<CommitCalendarItem[]> {
-    let isGitRepo = false;
     try {
-      isGitRepo = await api.gitCheck(project.path);
-    } catch {
-      skippedProjects.value = [
-        ...skippedProjects.value,
-        { projectId: project.id, projectName: project.name, reason: 'not_git' },
-      ];
-      return [];
-    }
-
-    if (!isGitRepo) {
-      skippedProjects.value = [
-        ...skippedProjects.value,
-        { projectId: project.id, projectName: project.name, reason: 'not_git' },
-      ];
-      return [];
-    }
-
-    try {
+      const isGitRepo = await api.gitCheck(project.path);
+      if (!isGitRepo) return [];
       const result = await api.gitOwnCommits(
         project.path,
         monthRange.startDate,
@@ -94,11 +62,8 @@ export function useCommitCalendar() {
         projectName: project.name,
         projectPath: project.path,
       }));
-    } catch (error) {
-      skippedProjects.value = [
-        ...skippedProjects.value,
-        { projectId: project.id, projectName: project.name, reason: normalizeSkipReason(error) },
-      ];
+    } catch {
+      // 单个项目无法读取时，其他项目的提交仍可正常显示。
       return [];
     }
   }
@@ -109,7 +74,6 @@ export function useCommitCalendar() {
    */
   async function refresh(target?: { year: number; month: number }): Promise<void> {
     loading.value = true;
-    skippedProjects.value = [];
 
     if (target) {
       range.value = resolveMonthRange(target.year, target.month);
@@ -162,7 +126,6 @@ export function useCommitCalendar() {
     loaded,
     range,
     items,
-    skippedProjects,
     calendarDays,
     totalCommits,
     canGoNextMonth,

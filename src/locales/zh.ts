@@ -53,9 +53,6 @@ export default {
   commitCalendar: {
     title: '提交日历',
     subtitle: '{month} 自己的提交：{count} 条',
-    skippedSummary: '已跳过 {count} 个项目',
-    expandSkipped: '展开其余 {count} 个项目',
-    collapseSkipped: '收起项目',
     empty: '该月暂无自己的提交',
     emptyHint: '仅统计本地 Git 仓库中匹配当前 Git 身份的提交',
     prevMonth: '上一月',
@@ -71,11 +68,6 @@ export default {
     copySuccess: '提交信息已复制',
     copyFailed: '复制失败：{error}',
     loadDetailFailed: '读取提交详情失败：{error}',
-    skipReasons: {
-      not_git: '不是 Git 仓库',
-      identity_missing: '未配置 Git 身份',
-      load_failed: '读取失败'
-    }
   },
   ports: {
     section: '系统工具',

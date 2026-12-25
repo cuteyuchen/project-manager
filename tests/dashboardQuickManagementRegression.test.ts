@@ -16,6 +16,7 @@ const gitView = read('src/components/git/GitView.vue');
 const gitToolbar = read('src/components/git/GitToolbar.vue');
 const gitCommitArea = read('src/components/git/GitCommitArea.vue');
 const gitStatus = read('src/components/git/GitStatusPanel.vue');
+const gitStyles = read('src/styles/git-ui.css');
 
 /***********************非 Git 与常驻操作*********************/
 assert(!listItem.includes("t('dashboard.noGit')"), '一级项目行不应显示非 Git 的 No Git chip');
@@ -53,15 +54,31 @@ assert(/v-if="hasGitRepo"[\s\S]*t\('git\.title'\)/.test(panel), 'Panel 的 Git �
 assert(/async function initRepo[\s\S]*isGitRepo\.value\[projectId\] = true[\s\S]*refreshSummaryAndStatus/.test(gitStore), '初始化 Git 后 store 应立即更新 capability 并刷新状态');
 assert(/<ProjectManagementPanel\b[^>]*:project="workspaceProject"/.test(workspace) && dialog.includes('<ProjectManagementPanel'), 'Workspace 与 Dialog 必须共用 ProjectManagementPanel');
 
+/***********************完整工作区的项目快捷操作*********************/
+const actionDefinitions = workspace.match(/const workspaceActions = computed\(\(\) => \{([\s\S]*?)\n\}\);/)?.[1] ?? '';
+assert.deepEqual([...actionDefinitions.matchAll(/label: t\('([^']+)'\), run: (.*?) \}/g)].map(match => match.slice(1)), [
+  ['dashboard.openInTerminal', 'openTerminal'],
+  ['dashboard.openFolder', 'openFolder'],
+  ['dashboard.openInEditor', 'openEditor'],
+  ['project.editProject', "() => emit('edit', project)"],
+], '顶栏只展示终端、文件夹、编辑器和编辑项目');
+assert.match(workspace, /useProjectExternalActions\(workspaceProject\)/, '外部工具应打开当前选中的项目');
+assert.match(actionDefinitions, /const project = workspaceProject\.value/, '编辑操作应跟随当前项目切换');
+assert.match(panel, /v-show="canScrollRight"[^>]*>[\s\S]*?<\/button>\s*(?:<!--[^]*?-->\s*)?<slot name="toolbar-actions"\s*\/>/, '快捷操作应位于同一行的页签滚动控件之后');
+assert.match(workspace, /<template #toolbar-actions>\s*<div v-if="workspaceActions\.length" class="workspace-project-actions">/);
+assert.doesNotMatch(dialog, /#toolbar-actions/, '快速管理弹窗保留现有操作区');
+
 /***********************响应式顶栏与提交区*********************/
 for (const [source, label] of [
   [dialog, '--project-dialog-action-label'],
   [panel, '--workspace-tab-label-display'],
+  [workspace, '--workspace-action-label-display'],
 ]) {
   assert.match(source, /@media \(max-height:/, '低窗口应切换图标模式');
   assert(source.includes(`${label}: none`) && source.includes(':aria-label='), '隐藏文字的按钮应保留可访问名称');
 }
 assert.match(panel, /@container project-management-panel \(max-width:/, '工作区页签应按面板宽度切换图标模式');
+assert.match(workspace, /@container project-management-panel \(max-width:[^)]*\)\s*\{\s*\.workspace-project-actions \{\s*--workspace-action-label-display: none/, '右侧快捷操作应按面板宽度切换图标模式');
 assert.match(dialog, /width: header\.clientWidth - identity\.offsetWidth - labeledActions\.offsetWidth - gap/, '弹窗应测量带文字的操作区占用的宽度');
 assert.match(dialog, /@content-width="subProjectsWidth = \$event"/, '弹窗应使用子项目的内容宽度计算顶栏是否放得下');
 assert.match(dialog, /return subProjectsNeeded <= available\.width/);
@@ -83,8 +100,28 @@ assert.doesNotMatch(gitCommitArea, /class="git-commit-actions[^"]*justify-end/, 
 for (const button of ['primary', 'success']) {
   assert.match(gitCommitArea, new RegExp(`class="git-commit-${button}[^"]*\\bflex-1\\b[^"]*\\bpy-1\\.5\\b`), '两个提交按钮应等宽并保留原来的纵向内边距');
 }
-assert.match(gitStatus, /const showStagedSplit = computed\(\(\) => hasStagedFiles\.value && hasPendingFiles\.value\)/);
-assert.match(gitStatus, /v-if="showStagedSplit"\s*class="git-split-h"/);
+
+/***********************文件状态面板的可用高度*********************/
+assert.match(gitStatus, /v-if="!hasStagedFiles && !hasPendingFiles" class="git-empty"/, '两侧都为空时保留整块无改动提示');
+assert.match(
+  gitStatus,
+  /class="git-split-h git-scm-split"\s*:class="\{ 'has-empty-group': !hasStagedFiles \|\| !hasPendingFiles \}"\s*@mousedown="emit\('staged-split-mousedown', \$event\)"/,
+  '任一侧为空时由样式决定是否显示可拖动分隔条',
+);
+assert.match(gitStatus, /'has-files': hasStagedFiles \}"\s*:style="\{ '--git-scm-grow': stagedRatio \}"/);
+assert.match(gitStatus, /'has-files': hasPendingFiles \}"\s*:style="\{ '--git-scm-grow': 100 - stagedRatio \}"/);
+assert.equal(gitStatus.match(/<div class="git-scm-list">/g)?.length, 2, '任一分组为空时仍应保留对应的列表容器');
+assert.match(gitStyles, /\.git-status-panel \{\s*container: git-status \/ size;/, '分栏应按文件状态面板自身的高度切换');
+assert.match(
+  gitStyles,
+  /\.git-scm-section\.has-files \{\s*flex: var\(--git-scm-grow\) 1 0%;\s*\}[\s\S]*?\.git-scm-split\.has-empty-group \{\s*display: none;/,
+  '空间不足时只有有文件的分组填满剩余空间',
+);
+assert.match(
+  gitStyles,
+  /@container git-status \(min-height: 240px\) \{\s*\.git-module \.git-scm-section \{\s*flex: var\(--git-scm-grow\) 1 0%;\s*\}\s*\.git-module \.git-scm-split\.has-empty-group \{\s*display: block;/,
+  '高度充足时两组按原比例分配空间，并保留拖动分隔条',
+);
 
 /***********************同父级排序与筛选约束*********************/
 assert(treeNode.includes('useListDragSort'), '树节点子项目应复用 useListDragSort');

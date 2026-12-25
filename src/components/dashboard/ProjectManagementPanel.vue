@@ -382,6 +382,8 @@ defineExpose({ activate, openSearch });
       <button v-show="canScrollRight" @click="scrollTabs('right')" class="toolbar-scroll-btn shrink-0" :title="t('dashboard.scrollTabsRight')">
         <div class="i-mdi-chevron-right text-base" />
       </button>
+      <!-- 顶栏操作放在页签滚动区外，始终留在同一行右侧。 -->
+      <slot name="toolbar-actions" />
     </div>
 
     <div class="flex-1 min-w-0 overflow-hidden relative">

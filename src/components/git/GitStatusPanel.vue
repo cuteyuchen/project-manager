@@ -45,8 +45,6 @@ const unstagedFiles = computed(() => [
 const conflictedFiles = computed(() => statusResult.value?.conflicted || []);
 const hasStagedFiles = computed(() => stagedFiles.value.length > 0);
 const hasPendingFiles = computed(() => unstagedFiles.value.length > 0 || conflictedFiles.value.length > 0);
-// 任一分组为空时只保留它的计数栏，把空间留给有文件的分组。
-const showStagedSplit = computed(() => hasStagedFiles.value && hasPendingFiles.value);
 
 // Multi-select state
 const selectedFiles = ref<Set<string>>(new Set());
@@ -536,7 +534,7 @@ async function handleBatchDiscard() {
       <div
         class="git-scm-section"
         :class="{ 'has-files': hasStagedFiles }"
-        :style="showStagedSplit ? { flexGrow: stagedRatio } : undefined"
+        :style="{ '--git-scm-grow': stagedRatio }"
       >
         <div class="git-scm-section-header is-staged">
           <span class="flex-1 min-w-0 truncate">
@@ -566,7 +564,7 @@ async function handleBatchDiscard() {
             </button>
           </div>
         </div>
-        <div v-if="hasStagedFiles" class="git-scm-list">
+        <div class="git-scm-list">
           <div
             v-for="file in stagedFiles"
             :key="'s:' + file.path"
@@ -591,8 +589,8 @@ async function handleBatchDiscard() {
 
       <!-- Staged/Unstaged drag handle -->
       <div
-        v-if="showStagedSplit"
-        class="git-split-h"
+        class="git-split-h git-scm-split"
+        :class="{ 'has-empty-group': !hasStagedFiles || !hasPendingFiles }"
         @mousedown="emit('staged-split-mousedown', $event)"
       />
 
@@ -600,7 +598,7 @@ async function handleBatchDiscard() {
       <div
         class="git-scm-section"
         :class="{ 'has-files': hasPendingFiles }"
-        :style="showStagedSplit ? { flexGrow: 100 - stagedRatio } : undefined"
+        :style="{ '--git-scm-grow': 100 - stagedRatio }"
       >
         <!-- Conflicted files at top of unstaged -->
         <template v-if="conflictedFiles.length > 0">
@@ -664,7 +662,7 @@ async function handleBatchDiscard() {
             </button>
           </div>
         </div>
-        <div v-if="unstagedFiles.length > 0" class="git-scm-list">
+        <div class="git-scm-list">
           <div
             v-for="file in unstagedFiles"
             :key="'u:' + file.path"

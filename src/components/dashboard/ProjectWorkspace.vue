@@ -4,6 +4,7 @@ import type { Project } from '../../types';
 import { useProjectStore } from '../../stores/project';
 import { useNavMemoryStore } from '../../stores/navMemory.ts';
 import { useAppShortcuts } from '../../composables/useAppShortcuts.ts';
+import { useProjectExternalActions } from '../../composables/useProjectExternalActions';
 import { useI18n } from 'vue-i18n';
 import type { ProjectGitOverview } from '../../utils/projectGitOverview';
 import { formatProjectDisplayName } from '../../utils/projectDisplayName';
@@ -165,6 +166,19 @@ onBeforeUnmount(() => {
   }
 });
 
+/***********************当前项目的顶栏快捷操作*********************/
+const { openTerminal, openFolder, openEditor } = useProjectExternalActions(workspaceProject);
+const workspaceActions = computed(() => {
+  const project = workspaceProject.value;
+  if (!project) return [];
+  return [
+    { icon: 'i-mdi-console-line', label: t('dashboard.openInTerminal'), run: openTerminal },
+    { icon: 'i-mdi-folder-open', label: t('dashboard.openFolder'), run: openFolder },
+    { icon: 'i-mdi-code-tags', label: t('dashboard.openInEditor'), run: openEditor },
+    { icon: 'i-mdi-pencil', label: t('project.editProject'), run: () => emit('edit', project) },
+  ];
+});
+
 /***********************完整工作区快捷键*********************/
 useAppShortcuts([
   {
@@ -268,7 +282,24 @@ useAppShortcuts([
         @edit-project="emit('edit', $event)"
         @scan-project="openScan"
       />
-      <ProjectManagementPanel ref="managementPanel" :project="workspaceProject" />
+      <ProjectManagementPanel ref="managementPanel" :project="workspaceProject">
+        <template #toolbar-actions>
+          <div v-if="workspaceActions.length" class="workspace-project-actions">
+            <button
+              v-for="action in workspaceActions"
+              :key="action.icon"
+              type="button"
+              class="workspace-header-action workspace-project-action"
+              :title="action.label"
+              :aria-label="action.label"
+              @click.stop="action.run()"
+            >
+              <span :class="action.icon" class="shrink-0 text-sm" aria-hidden="true" />
+              <span class="workspace-project-action-label">{{ action.label }}</span>
+            </button>
+          </div>
+        </template>
+      </ProjectManagementPanel>
     </div>
 
     <SubProjectScanModal
@@ -301,6 +332,44 @@ useAppShortcuts([
 .workspace-header-action:hover:not(:disabled) {
   background: var(--app-primary-soft);
   color: var(--app-primary);
+}
+
+.workspace-project-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--app-toolbar-gap);
+  margin-inline-start: var(--app-toolbar-gap);
+}
+
+.workspace-project-action {
+  display: inline-flex;
+  justify-content: center;
+  width: auto;
+  min-width: var(--app-toolbar-control-size);
+  gap: var(--app-toolbar-gap);
+  padding-inline: var(--workspace-action-padding-x, var(--app-control-padding-x));
+  font-size: var(--app-font-control);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.workspace-project-action-label {
+  display: var(--workspace-action-label-display, inline);
+}
+
+@container project-management-panel (max-width: 1120px) {
+  .workspace-project-actions {
+    --workspace-action-label-display: none;
+    --workspace-action-padding-x: 0px;
+  }
+}
+
+@media (max-height: 720px) {
+  .workspace-project-actions {
+    --workspace-action-label-display: none;
+    --workspace-action-padding-x: 0px;
+  }
 }
 
 .scrollbar-none::-webkit-scrollbar {

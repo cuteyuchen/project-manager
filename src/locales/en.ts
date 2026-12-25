@@ -54,9 +54,6 @@ export default {
   commitCalendar: {
     title: 'Commit Calendar',
     subtitle: '{month} own commits: {count}',
-    skippedSummary: '{count} project(s) skipped',
-    expandSkipped: 'Show {count} more project(s)',
-    collapseSkipped: 'Show less',
     empty: 'No own commits in this month',
     emptyHint: 'Only local Git commits matching the configured Git identity are counted',
     prevMonth: 'Previous month',
@@ -72,11 +69,6 @@ export default {
     copySuccess: 'Commit text copied',
     copyFailed: 'Copy failed: {error}',
     loadDetailFailed: 'Failed to load commit detail: {error}',
-    skipReasons: {
-      not_git: 'Not a Git repository',
-      identity_missing: 'Git identity missing',
-      load_failed: 'Load failed'
-    }
   },
   ports: {
     section: 'System Tools',

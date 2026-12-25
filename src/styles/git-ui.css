@@ -244,6 +244,7 @@ html.dark .git-module {
 
 /***********************文件状态面板*********************/
 .git-module .git-status-panel {
+  container: git-status / size;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -260,7 +261,22 @@ html.dark .git-module {
 }
 
 .git-module .git-scm-section.has-files {
-  flex: 1 1 0%;
+  flex: var(--git-scm-grow) 1 0%;
+}
+
+.git-module .git-scm-split.has-empty-group {
+  display: none;
+}
+
+/* 文件列表有足够高度时，空分组仍沿用已保存的分栏比例。 */
+@container git-status (min-height: 240px) {
+  .git-module .git-scm-section {
+    flex: var(--git-scm-grow) 1 0%;
+  }
+
+  .git-module .git-scm-split.has-empty-group {
+    display: block;
+  }
 }
 
 .git-module .git-scm-section-header {

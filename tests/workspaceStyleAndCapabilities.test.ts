@@ -8,7 +8,6 @@ const explorer = read('src/components/dashboard/WorkspaceProjectExplorer.vue');
 const explorerNode = read('src/components/dashboard/ProjectExplorerNode.vue');
 const managementPanel = read('src/components/dashboard/ProjectManagementPanel.vue');
 const tabFallback = read('src/utils/workspaceTabFallback.ts');
-const calendar = read('src/views/CommitCalendar.vue');
 const projectStore = read('src/stores/project.ts');
 const theme = read('src/styles/theme.css');
 
@@ -96,8 +95,6 @@ assert(/files:\s*'关联文件'/.test(read('src/locales/zh.ts')), '中文文件�
 assert(/files:\s*'Linked Files'/.test(read('src/locales/en.ts')), '英文文件页签应明确为 Linked Files');
 assert(/empty:\s*'暂无关联文件'/.test(read('src/locales/zh.ts')), '中文空状态应使用关联文件语义');
 assert(/empty:\s*'No linked files'/.test(read('src/locales/en.ts')), '英文空状态应使用 linked files 语义');
-assert(/SKIPPED_PREVIEW_LIMIT = 8/.test(calendar), '跳过项目应限制默认展示数量');
-assert(/visibleSkippedProjects/.test(calendar) && /skippedExpanded/.test(calendar), '跳过项目应支持展开和收起');
 assert(/scanFrontendEnvForProject\(newProject\.id\)/.test(projectStore), '新增子项目后应扫描环境配置');
 assert(/--app-content-max:\s*1440px/.test(theme), '主要页面应共享最大内容宽度');
 assert(/-webkit-backdrop-filter/.test(theme), '玻璃模糊应兼容桌面 WebView');

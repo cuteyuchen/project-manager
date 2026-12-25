@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onActivated, onMounted, shallowRef, useTemplateRef } from 'vue';
 import { ElMessage } from 'element-plus';
 import { useI18n } from 'vue-i18n';
 import { api } from '../api';
@@ -15,7 +15,6 @@ const {
   loading,
   loaded,
   range,
-  skippedProjects,
   calendarDays,
   totalCommits,
   canGoNextMonth,
@@ -32,18 +31,6 @@ const weekdays = computed(() => {
   }
   return ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 });
-
-const skippedSummary = computed(() => {
-  if (skippedProjects.value.length === 0) return '';
-  return t('commitCalendar.skippedSummary', { count: skippedProjects.value.length });
-});
-const skippedExpanded = ref(false);
-const SKIPPED_PREVIEW_LIMIT = 8;
-const visibleSkippedProjects = computed(() => (
-  skippedExpanded.value ? skippedProjects.value : skippedProjects.value.slice(0, SKIPPED_PREVIEW_LIMIT)
-));
-const hiddenSkippedCount = computed(() => Math.max(0, skippedProjects.value.length - visibleSkippedProjects.value.length));
-watch(skippedProjects, () => { skippedExpanded.value = false; });
 
 const shouldCompressWeekend = computed(() => !hasWeekendCommits(calendarDays.value));
 
@@ -62,10 +49,6 @@ const calendarGridStyle = computed(() => {
     minHeight: `${weekCount * minRowHeight}px`,
   };
 });
-
-function getSkipReasonText(reason: string): string {
-  return t(`commitCalendar.skipReasons.${reason}`);
-}
 
 function formatCommitTime(date: string): string {
   return new Date(date).toLocaleTimeString('zh-CN', {
@@ -86,7 +69,7 @@ const selectedCommit = shallowRef<CommitCalendarItem | null>(null);
 const detailDayItems = shallowRef<CommitCalendarItem[]>([]);
 const selectedCommitDetailMessage = shallowRef('');
 const detailLoading = shallowRef(false);
-const detailListEl = shallowRef<HTMLElement | null>(null);
+const detailListEl = useTemplateRef<HTMLElement>('detailListEl');
 let detailRequestId = 0;
 
 const detailVisible = computed({
@@ -256,27 +239,6 @@ onActivated(refreshIfNeeded);
             <span>{{ t('common.refresh') }}</span>
           </button>
         </div>
-      </div>
-
-      <div
-        v-if="skippedSummary"
-        class="app-alert-warning app-page-header-extra app-text-control px-3 py-2"
-      >
-        <div class="font-medium">{{ skippedSummary }}</div>
-        <div class="mt-1 flex flex-wrap gap-x-3 gap-y-1 overflow-hidden">
-          <span v-for="project in visibleSkippedProjects" :key="project.projectId" class="max-w-56 truncate" :title="`${project.projectName}：${getSkipReasonText(project.reason)}`">
-            {{ project.projectName }}：{{ getSkipReasonText(project.reason) }}
-          </span>
-        </div>
-        <button
-          v-if="skippedProjects.length > SKIPPED_PREVIEW_LIMIT"
-          type="button"
-          class="app-text-control mt-2 font-semibold text-amber-700 hover:text-amber-800 dark:text-amber-300 dark:hover:text-amber-200"
-          :aria-expanded="skippedExpanded"
-          @click="skippedExpanded = !skippedExpanded"
-        >
-          {{ skippedExpanded ? t('commitCalendar.collapseSkipped') : t('commitCalendar.expandSkipped', { count: hiddenSkippedCount }) }}
-        </button>
       </div>
       </div>
     </div>
