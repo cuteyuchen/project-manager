@@ -2209,7 +2209,7 @@ window.services = {
     },
 
     getAppVersion: async () => {
-        return "1.11.0";
+        return "1.11.1";
     },
 
     installUpdate: async (url) => {

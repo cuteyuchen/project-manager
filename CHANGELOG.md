@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.11.1 - 2026-12-25
+
 ### 优化
 
 - 优化高分屏下的紧凑模式，正文和代码字号与标准模式一致，缩小控件和留白。([#6](https://github.com/cuteyuchen/project-manager/issues/6))
