@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted } from 'vue';
+import { computed, ref, onMounted, onUnmounted, useTemplateRef } from 'vue';
 import { useGitStore } from '../../stores/git.ts';
 import { useSettingsStore } from '../../stores/settings.ts';
 import { useI18n } from 'vue-i18n';
@@ -27,7 +27,7 @@ const commitMessage = computed({
 });
 const aiGenerating = computed(() => gitStore.isAiCommitMessageGenerating(props.project.id));
 const menuOpen = ref(false);
-const menuRef = ref<HTMLElement | null>(null);
+const menuRef = useTemplateRef<HTMLElement>('menuRef');
 
 const status = computed(() => gitStore.getStatus(props.project.id));
 const summary = computed(() => gitStore.getSummary(props.project.id));
@@ -253,22 +253,31 @@ function handleAiCancel() {
 </script>
 
 <template>
-  <div class="git-commit-area flex flex-col shrink-0 overflow-hidden font-sans">
+  <div class="git-commit-area flex flex-col shrink-0 font-sans">
     <!-- Header -->
-    <div class="git-commit-header flex items-center justify-between px-2.5 py-1 shrink-0">
-      <span class="app-text-meta font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1">
-        <div class="i-mdi-message-text-outline text-xs text-blue-500/60" />
-        {{ t('git.commitMessage') }}
-      </span>
-      <div class="flex items-center gap-1">
+    <div class="git-commit-header flex items-center justify-between gap-2 px-2.5 py-0.5 shrink-0">
+      <div class="flex min-w-0 items-center gap-2">
+        <span class="app-text-meta font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1 shrink-0 whitespace-nowrap">
+          <span class="i-mdi-message-text-outline text-xs text-blue-500/60" aria-hidden="true" />
+          {{ t('git.commitMessage') }}
+        </span>
+        <span
+          v-if="commitHint"
+          class="git-commit-hint app-text-meta truncate"
+          :class="{ 'is-conflict': hasConflicts }"
+          :title="commitHint"
+        >{{ commitHint }}</span>
+      </div>
+      <div class="flex shrink-0 items-center gap-1">
         <button
           v-if="aiEnabled && aiGenerating"
           @click="handleAiCancel"
           class="git-ai-button git-ai-cancel app-outline-action app-text-control flex items-center gap-0.5 px-1.5 py-0.5 transition-colors cursor-pointer"
           :title="t('git.aiCancel')"
+          :aria-label="t('git.aiCancel')"
         >
-          <div class="i-mdi-stop text-xs" />
-          {{ t('git.aiCancel') }}
+          <div class="i-mdi-stop text-xs" aria-hidden="true" />
+          <span class="git-ai-label">{{ t('git.aiCancel') }}</span>
         </button>
         <button
           v-else-if="aiEnabled"
@@ -276,42 +285,34 @@ function handleAiCancel() {
           :disabled="hasConflicts"
           class="git-ai-button app-outline-action app-text-control flex items-center gap-0.5 px-1.5 py-0.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           :title="t('git.aiGenerate')"
+          :aria-label="t('git.aiGenerate')"
         >
-          <div class="i-mdi-auto-fix text-xs" />
-          {{ t('git.aiGenerate') }}
+          <div class="i-mdi-auto-fix text-xs" aria-hidden="true" />
+          <span class="git-ai-label">{{ t('git.aiGenerate') }}</span>
         </button>
         <span
-          v-if="stagedFiles.length > 0"
-          class="git-staged-pill app-text-caption px-1.5 py-0.5 rounded-full leading-none font-medium"
+          v-if="stagedFiles.length > 0 && !hasConflicts"
+          class="git-staged-pill app-text-caption px-1.5 py-0.5 rounded-full leading-none font-medium whitespace-nowrap"
         >{{ stagedFiles.length }} {{ t('git.staged') }}</span>
-        <span
-          v-else-if="willAutoStage"
-          class="git-autostage-pill app-text-caption px-1.5 py-0.5 rounded-full leading-none font-medium"
-        >{{ t('git.autoStage') }}</span>
       </div>
     </div>
 
-    <!-- 冲突 / 自动暂存提示 -->
-    <div v-if="commitHint" class="app-text-meta px-2.5 py-1 shrink-0" :class="hasConflicts ? 'git-hint-danger' : 'git-hint-info'">
-      {{ commitHint }}
-    </div>
-
     <!-- Textarea -->
-    <div class="p-1.5 flex-1 min-h-0 overflow-hidden">
+    <div class="git-commit-input-wrap px-1.5 py-0.5 flex-1 min-h-0 overflow-hidden">
       <textarea
         v-model="commitMessage"
         :placeholder="t('git.commitPlaceholder')"
-        class="git-commit-textarea app-text-body w-full h-full box-border px-2 py-1.5 rounded-md resize-none focus:outline-none transition-all duration-150"
+        class="git-commit-textarea app-text-body block w-full h-full box-border px-2 py-1 rounded-md resize-none focus:outline-none transition-all duration-150"
         @keydown.ctrl.enter="handleCommit"
       />
     </div>
 
     <!-- Commit buttons -->
-    <div class="px-1.5 pb-1.5 shrink-0 flex gap-1.5">
+    <div class="git-commit-actions px-1.5 pb-1.5 shrink-0 flex gap-1.5">
       <button
         @click="handleCommit"
         :disabled="!commitMessage.trim() || !canCommit"
-        class="git-commit-primary app-text-control flex-1 py-1.5 rounded-md font-medium transition-all duration-200 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center gap-1"
+        class="git-commit-primary app-text-control flex-1 py-1.5 whitespace-nowrap rounded-md font-medium transition-all duration-200 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center gap-1"
       >
         <div class="i-mdi-check text-xs" />
         {{ t('git.commit') }}
@@ -319,7 +320,7 @@ function handleAiCancel() {
       <button
         @click="handleCommitAndPush"
         :disabled="!commitMessage.trim() || !canCommit"
-        class="git-commit-success app-text-control flex-1 py-1.5 rounded-md font-medium transition-all duration-200 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center gap-1"
+        class="git-commit-success app-text-control flex-1 py-1.5 whitespace-nowrap rounded-md font-medium transition-all duration-200 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center gap-1"
         :title="t('git.commitAndPush')"
       >
         <div class="i-mdi-source-commit text-xs" />
@@ -357,13 +358,14 @@ function handleAiCancel() {
   color: var(--app-text);
 }
 
-.git-commit-header {
-  border-bottom: 1px solid var(--app-border);
-}
-
 .git-ai-button {
   appearance: none;
   color: var(--app-primary);
+}
+
+.git-ai-label {
+  display: var(--git-toolbar-action-label, inline);
+  white-space: nowrap;
 }
 
 .git-ai-cancel {
@@ -375,21 +377,12 @@ function handleAiCancel() {
   color: var(--app-primary);
 }
 
-.git-autostage-pill {
-  background: color-mix(in srgb, var(--app-warning, #f59e0b) 14%, transparent);
-  color: var(--app-warning, #d97706);
+.git-commit-hint {
+  color: var(--app-text-muted);
 }
 
-.git-hint-danger {
+.git-commit-hint.is-conflict {
   color: var(--app-danger);
-  background: color-mix(in srgb, var(--app-danger) 8%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--app-danger) 20%, transparent);
-}
-
-.git-hint-info {
-  color: var(--app-text-secondary);
-  background: var(--app-surface-soft);
-  border-bottom: 1px solid var(--app-border);
 }
 
 .git-commit-textarea {

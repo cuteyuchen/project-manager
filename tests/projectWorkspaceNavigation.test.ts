@@ -15,7 +15,9 @@ assert(/:root-id="props\.rootId"/.test(workspace) && /:target-project-id="worksp
 assert(/v-model:visible="switcherVisible"/.test(workspace) && /:projects="projectStore\.projects"/.test(workspace), '工作区项目名称应打开完整项目切换弹层');
 assert(/function selectSwitcherProject/.test(workspace) && /emit\('open-project', project\)/.test(workspace), '工作区切换其它根项目应交给 Dashboard 重新定位');
 assert(/@open-project="openProjectWorkspace"/.test(dashboard), 'Dashboard 应接收工作区快捷切换项目事件');
-assert(/expandTargetAncestors/.test(explorer), 'Explorer 应自动展开目标项目的祖先');
+assert.match(workspace, /<WorkspaceProjectExplorer\b[^>]*:target-project-id="props\.targetProjectId"/);
+assert.match(explorer, /watch\(\[\(\) => props\.rootId, \(\) => props\.targetProjectId\][\s\S]*?expandTargetAncestors\(props\.selectedProjectId\)/, '进入工作区时仍应自动展开目标项目的祖先');
+assert.match(workspace, /:title="node\.name"[\s\S]*?formatProjectDisplayName\(node\.name\)/, '面包屑项目名应有长度限制和悬浮提示');
 assert(!/drillStack|navigationDirection|subProjectScrollPositions/.test(workspace), 'R1 工作区不应再依赖逐级钻取状态');
 assert(/key="workspace"/.test(dashboard), '工作区应保持静态 key 以保留完整面板缓存');
 assert(/container\.scrollTop = projectListScrollTop\.value/.test(dashboard), '从工作区返回项目列表时应恢复列表位置');

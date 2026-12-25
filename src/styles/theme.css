@@ -61,8 +61,14 @@
   /* Small density surface: spacing changes, never unreadable type. */
   --app-control-height-sm: 28px;
   --app-control-height: 34px;
+  --app-control-padding-x: 14px;
+  --app-control-padding-y: 8px;
+  --app-toolbar-control-size: 32px;
+  --app-toolbar-padding-x: 12px;
+  --app-toolbar-padding-y: 8px;
   --app-row-padding-y: 8px;
   --app-panel-padding: 16px;
+  --app-panel-padding-x: 20px;
   --app-toolbar-gap: 8px;
 
   --el-font-size-extra-small: var(--app-font-caption);
@@ -88,19 +94,17 @@
 }
 
 html[data-ui-size='compact'] {
-  --app-font-body: 13px;
-  --app-font-subheading: 14px;
-  --app-font-section-title: 15px;
-  --app-font-page-title: 19px;
-  --app-font-code: 13px;
-  --app-line-height-body: 1.45;
-  --app-line-height-console: 1.5;
-  --app-line-height-code: 1.5;
-  --app-control-height-sm: 27px;
-  --app-control-height: 32px;
-  --app-row-padding-y: 6px;
-  --app-panel-padding: 12px;
-  --app-toolbar-gap: 6px;
+  --app-control-height-sm: 26px;
+  --app-control-height: 30px;
+  --app-control-padding-x: 8px;
+  --app-control-padding-y: 3px;
+  --app-toolbar-control-size: 26px;
+  --app-toolbar-padding-x: 8px;
+  --app-toolbar-padding-y: 4px;
+  --app-row-padding-y: 4px;
+  --app-panel-padding: 8px;
+  --app-panel-padding-x: 12px;
+  --app-toolbar-gap: 4px;
 }
 
 html[data-ui-size='comfortable'] {
@@ -645,14 +649,14 @@ html.has-custom-background .commit-day-muted {
   min-height: var(--app-control-height);
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--app-toolbar-gap);
   border: 1px solid color-mix(in srgb, var(--app-primary) 38%, transparent);
   border-radius: var(--app-radius-lg);
   background: var(--app-primary-soft);
   color: var(--app-primary);
   font-size: var(--app-font-control);
   font-weight: 600;
-  padding: 8px 14px;
+  padding: var(--app-control-padding-y) var(--app-control-padding-x);
   transition:
     background-color var(--app-duration-fast) var(--app-ease),
     border-color var(--app-duration-fast) var(--app-ease),
@@ -711,6 +715,11 @@ html.has-custom-background .commit-day-muted {
 .app-danger-action:hover:not(:disabled) {
   background: color-mix(in srgb, var(--app-danger) 14%, transparent);
   border-color: color-mix(in srgb, var(--app-danger) 44%, transparent);
+}
+
+html[data-ui-size='compact'] .app-outline-action,
+html[data-ui-size='compact'] .app-danger-action {
+  padding: var(--app-control-padding-y) var(--app-control-padding-x);
 }
 
 /***********************Element Plus 统一修饰*********************/
@@ -850,6 +859,14 @@ body:has(.app-shell-with-titlebar) .el-overlay-dialog {
 
 .el-button--small {
   min-height: var(--app-control-height-sm);
+}
+
+html[data-ui-size='compact'] .el-button {
+  padding: var(--app-control-padding-y) var(--app-control-padding-x);
+}
+
+html[data-ui-size='compact'] .el-button--small {
+  padding: var(--app-control-padding-y) var(--app-control-padding-x);
 }
 
 .el-dialog__title,
@@ -1017,6 +1034,12 @@ body:has(.app-shell-with-titlebar) .el-overlay-dialog {
     color var(--app-duration-fast) var(--app-ease),
     transform var(--app-duration-fast) var(--app-ease),
     box-shadow var(--app-duration-fast) var(--app-ease);
+}
+
+html[data-ui-size='compact'] .dashboard-secondary-action {
+  gap: var(--app-toolbar-gap);
+  padding-right: var(--app-control-padding-x);
+  padding-left: var(--app-control-padding-x);
 }
 
 .dashboard-secondary-action:hover {

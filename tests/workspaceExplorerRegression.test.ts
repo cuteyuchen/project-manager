@@ -18,7 +18,7 @@ assert.match(projectNode, /is-root-project/);
 assert.match(projectNode, /is-child-project/);
 assert.match(projectNode, /@project-action="forwardProjectAction"/);
 assert.match(projectNode, /explorer-project-actions/);
-assert.match(projectNode, /explorer-action-menu/);
+assert.match(explorer, /@context-menu="showContextMenu"/, '项目节点菜单应交给资源管理器集中显示');
 assert.match(projectNode, /has-menu-open/);
 assert.match(
   projectNode,
@@ -38,9 +38,10 @@ assert.doesNotMatch(
 assert.match(projectNode, /user-select: none/);
 assert.match(
   projectNode,
-  /class="min-w-0 flex-1 truncate">\{\{ project\.name \}\}<\/span>/,
+  /class="min-w-0 flex-1 truncate">\{\{ formatProjectDisplayName\(project\.name\) \}\}<\/span>/,
   '项目名称应占据可收缩区域，不能被右侧 Git 信息挤到不可见',
 );
+assert.match(projectNode, /class="explorer-project-name[^"]*"\s*:title="project\.name"/, '文件树中的项目名应保留完整的悬浮提示');
 assert.doesNotMatch(projectNode, /moduleKindLabel|explorer-module-kind/, 'Explorer 不应显示项目类别');
 assert.doesNotMatch(projectNode, /explorer-project-boundary/, 'Explorer 不应显示子项目标识徽标');
 

@@ -9,7 +9,7 @@ import { joinAbsolutePath, joinWorkspacePath, pathsEqual } from '../../utils/wor
 import { explorerStateVersion, isExplorerExpanded, setExplorerExpanded } from '../../utils/workspaceExplorerState';
 import { isExplorerEntryVisible } from '../../utils/explorerVisibility';
 import ProjectExplorerNode from './ProjectExplorerNode.vue';
-import type { ExplorerContextPayload, ExplorerProjectAction } from './ProjectExplorerNode.vue';
+import type { ExplorerContextPayload, ExplorerOpenProjectMenu, ExplorerProjectAction } from './ProjectExplorerNode.vue';
 
 const props = defineProps<{
   project: Project;
@@ -23,6 +23,7 @@ const props = defineProps<{
   selectedFileKey?: string | null;
   gitStatusMap?: ReadonlyMap<string, GitFileStatus> | null;
   gitStatusMaps: Readonly<Record<string, ReadonlyMap<string, GitFileStatus>>>;
+  openProjectMenu?: ExplorerOpenProjectMenu | null;
 }>();
 
 const emit = defineEmits<{
@@ -140,6 +141,7 @@ onMounted(() => {
     :workspace-root-id="workspaceRootId"
     :depth="depth"
     :selected-project-id="selectedProjectId"
+    :open-project-menu="openProjectMenu"
     :selected-file-key="selectedFileKey"
     :show-hidden="showHidden"
     :show-heavy="showHeavy"
@@ -189,6 +191,7 @@ onMounted(() => {
         :show-hidden="showHidden"
         :show-heavy="showHeavy"
         :selected-project-id="selectedProjectId"
+        :open-project-menu="openProjectMenu"
         :selected-file-key="selectedFileKey"
         :git-status-map="gitStatusMap"
         :git-status-maps="gitStatusMaps"

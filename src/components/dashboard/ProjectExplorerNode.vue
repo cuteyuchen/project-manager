@@ -1,17 +1,26 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { useI18n } from 'vue-i18n';
 import type { GitFileStatus, Project, ProjectQuickCommand } from '../../types';
 import { api } from '../../api';
 import { useGitStore } from '../../stores/git';
 import { useProjectStore } from '../../stores/project';
-import { getCustomCommandDisplayName, getProjectCommandRunId } from '../../utils/projectCommands';
-import { resolveProjectQuickCommands } from '../../utils/projectQuickCommands';
+import { getProjectCommandRunId } from '../../utils/projectCommands';
+import { getProjectQuickCommandLabel, resolveProjectQuickCommands } from '../../utils/projectQuickCommands';
+import { formatProjectDisplayName } from '../../utils/projectDisplayName';
 import { shouldAppendLogicalExplorerChild } from '../../utils/workspacePath';
 import { explorerStateVersion, isExplorerExpanded, setExplorerExpanded } from '../../utils/workspaceExplorerState';
 import { isExplorerEntryVisible } from '../../utils/explorerVisibility';
 import FileTreeNode from './FileTreeNode.vue';
+
+/***********************节点事件和菜单*********************/
+export type ExplorerMenuTrigger = 'more' | 'commands';
+
+export interface ExplorerOpenProjectMenu {
+  projectId: string;
+  trigger: ExplorerMenuTrigger;
+}
 
 export interface ExplorerContextPayload {
   kind: 'project' | 'file';
@@ -19,9 +28,10 @@ export interface ExplorerContextPayload {
   relativePath: string;
   name: string;
   isDirectory: boolean;
+  buttonMenu?: { anchor: HTMLElement; trigger: ExplorerMenuTrigger };
 }
 
-export type ExplorerProjectAction = 'git' | 'terminal' | 'editor' | 'folder' | 'edit' | 'scan' | 'pin' | 'delete';
+export type ExplorerProjectAction = 'git' | 'terminal' | 'editor' | 'folder' | 'edit' | 'scan' | 'pin' | 'delete' | ProjectQuickCommand;
 
 const props = defineProps<{
   project: Project;
@@ -32,6 +42,7 @@ const props = defineProps<{
   showHidden: boolean;
   showHeavy: boolean;
   gitStatusMaps: Readonly<Record<string, ReadonlyMap<string, GitFileStatus>>>;
+  openProjectMenu?: ExplorerOpenProjectMenu | null;
 }>();
 
 const emit = defineEmits<{
@@ -67,76 +78,49 @@ const gitSummary = computed(() => gitStore.getSummary(props.project.id));
 const gitKnown = computed(() => gitStore.isGitRepo[props.project.id] === true);
 const gitDirtyCount = computed(() => gitStore.getTotalChanges(props.project.id));
 const running = computed(() => (projectStore.runningSubtreeCount[props.project.id] || 0) > 0);
+
+/***********************行内操作*********************/
 const quickCommands = computed(() => resolveProjectQuickCommands(props.project));
-const quickCommandsOpen = ref(false);
-const moreOpen = ref(false);
-const projectRow = ref<HTMLElement | null>(null);
+const menuTrigger = computed(() =>
+  props.openProjectMenu?.projectId === props.project.id ? props.openProjectMenu.trigger : null,
+);
+const singleQuickCommand = computed(() => quickCommands.value.length === 1 ? quickCommands.value[0] : undefined);
+const quickCommandRunning = computed(() => {
+  const command = singleQuickCommand.value;
+  return !!command && !!projectStore.runningStatus[getProjectCommandRunId(props.project.id, command.type, command.id)];
+});
+const quickCommandTitle = computed(() => {
+  const command = singleQuickCommand.value;
+  return command
+    ? t(quickCommandRunning.value ? 'dashboard.stopCommand' : 'dashboard.runCommand', {
+        command: getProjectQuickCommandLabel(props.project, command, t),
+      })
+    : t('dashboard.quickCommandMenu');
+});
 
-function isQuickCommandRunning(command: ProjectQuickCommand): boolean {
-  return !!projectStore.runningStatus[getProjectCommandRunId(props.project.id, command.type, command.id)];
-}
-
-function quickCommandLabel(command: ProjectQuickCommand): string {
-  if (command.type === 'script') return command.id;
-  const custom = props.project.customCommands?.find(item => item.id === command.id);
-  return custom ? getCustomCommandDisplayName(custom, t) : command.id;
-}
-
-function quickCommandMenuLabel(command: ProjectQuickCommand): string {
-  const label = quickCommandLabel(command);
-  return isQuickCommandRunning(command)
-    ? t('dashboard.stopCommand', { command: label })
-    : t('dashboard.runCommand', { command: label });
-}
-
-function toggleQuickCommand(command: ProjectQuickCommand): void {
-  if (isQuickCommandRunning(command)) {
-    void projectStore.stopProject(props.project, command.id, command.type);
-  } else if (command.type === 'script') {
-    void projectStore.runProject(props.project, command.id);
-  } else {
-    void projectStore.runCustomCommand(props.project, command.id);
-  }
-  quickCommandsOpen.value = false;
-}
-
-function runQuickCommand(): void {
-  const command = quickCommands.value[0];
-  if (quickCommands.value.length === 1 && command) {
-    toggleQuickCommand(command);
-    return;
-  }
-  quickCommandsOpen.value = !quickCommandsOpen.value;
-  moreOpen.value = false;
+function runQuickCommand(event: MouseEvent): void {
+  const command = singleQuickCommand.value;
+  if (command) emitProjectAction(command);
+  else showProjectMenu(event, 'commands');
 }
 
 function emitProjectAction(action: ExplorerProjectAction): void {
-  quickCommandsOpen.value = false;
-  moreOpen.value = false;
   emit('projectAction', props.project, action);
 }
 
-function toggleMore(): void {
-  moreOpen.value = !moreOpen.value;
-  quickCommandsOpen.value = false;
+function showProjectMenu(event: MouseEvent, trigger?: ExplorerMenuTrigger): void {
+  const project = props.project;
+  emit('contextMenu', event, {
+    kind: 'project',
+    project,
+    relativePath: '',
+    name: project.name,
+    isDirectory: true,
+    buttonMenu: trigger ? { anchor: event.currentTarget as HTMLElement, trigger } : undefined,
+  });
 }
 
-function closeMenus(event: MouseEvent): void {
-  const target = event.target;
-  if (target instanceof Node && projectRow.value?.contains(target)) return;
-  quickCommandsOpen.value = false;
-  moreOpen.value = false;
-}
-
-function syncMenuListener(open: boolean): void {
-  if (open) document.addEventListener('click', closeMenus, true);
-  else document.removeEventListener('click', closeMenus, true);
-}
-
-watch([quickCommandsOpen, moreOpen], ([quickOpen, moreOpenValue]) => {
-  syncMenuListener(quickOpen || moreOpenValue);
-});
-
+/***********************目录读取与事件转发*********************/
 async function loadEntries(): Promise<void> {
   if (loaded.value || loading.value) return;
   loading.value = true;
@@ -194,25 +178,20 @@ onMounted(() => {
   if (expanded.value) void loadEntries();
   void gitStore.ensureSummaryAndStatus(props.project.id, props.project.path);
 });
-
-onBeforeUnmount(() => {
-  document.removeEventListener('click', closeMenus, true);
-});
 </script>
 
 <template>
   <div class="explorer-project-group" :class="{ 'is-child-project-group': depth > 0 }">
     <div
-      ref="projectRow"
       class="explorer-row explorer-project-row"
       :class="{
         'is-selected': selectedProjectId === project.id,
         'is-root-project': depth === 0,
         'is-child-project': depth > 0,
-        'has-menu-open': quickCommandsOpen || moreOpen,
+        'has-menu-open': menuTrigger !== null,
       }"
       @click="selectProject"
-      @contextmenu.prevent="forwardContextMenu($event, { kind: 'project', project, relativePath: '', name: project.name, isDirectory: true })"
+      @contextmenu.stop.prevent="showProjectMenu($event)"
     >
       <button
         type="button"
@@ -224,9 +203,9 @@ onBeforeUnmount(() => {
       >
         <div :class="expanded ? 'i-mdi-chevron-down' : 'i-mdi-chevron-right'" />
       </button>
-      <button type="button" class="explorer-project-name flex min-w-0 flex-1 items-center gap-2" @click.stop="selectProject">
+      <button type="button" class="explorer-project-name flex min-w-0 flex-1 items-center gap-2" :title="project.name" :aria-label="project.name" @click.stop="selectProject">
         <div :class="depth === 0 ? 'i-mdi-folder-home-outline' : 'i-mdi-folder-star-outline'" class="explorer-project-icon" />
-        <span class="min-w-0 flex-1 truncate">{{ project.name }}</span>
+        <span class="min-w-0 flex-1 truncate">{{ formatProjectDisplayName(project.name) }}</span>
       </button>
       <div class="explorer-project-meta">
         <span v-if="running" class="explorer-running-dot" title="运行中" />
@@ -238,22 +217,18 @@ onBeforeUnmount(() => {
         <span v-if="gitKnown && gitDirtyCount > 0" class="explorer-project-dirty">{{ gitDirtyCount }}</span>
         <span v-else-if="gitKnown && gitSummary" class="explorer-project-branch" :title="gitSummary.branch">{{ gitSummary.branch }}</span>
       </div>
-      <div class="explorer-project-actions" @click.stop>
+      <div class="explorer-project-actions" @click.stop @dblclick.stop>
         <button
           v-if="quickCommands.length > 0"
           type="button"
           class="explorer-project-action explorer-action-run"
-          :title="quickCommands.length === 1 && quickCommands[0] ? (isQuickCommandRunning(quickCommands[0]) ? `停止 ${quickCommandLabel(quickCommands[0])}` : `运行 ${quickCommandLabel(quickCommands[0])}`) : '选择快捷命令'"
+          :title="quickCommandTitle"
+          :aria-label="quickCommandTitle"
+          :aria-expanded="singleQuickCommand ? undefined : menuTrigger === 'commands'"
           @click.stop="runQuickCommand"
         >
-          <div :class="quickCommands.length === 1 && quickCommands[0] && isQuickCommandRunning(quickCommands[0]) ? 'i-mdi-stop' : quickCommands.length > 1 ? 'i-mdi-play-box-multiple-outline' : 'i-mdi-play'" />
+          <div :class="quickCommandRunning ? 'i-mdi-stop' : quickCommands.length > 1 ? 'i-mdi-play-box-multiple-outline' : 'i-mdi-play'" aria-hidden="true" />
         </button>
-        <div v-if="quickCommandsOpen && quickCommands.length > 1" class="explorer-action-menu explorer-quick-menu" @click.stop>
-          <button v-for="command in quickCommands.slice(0, 3)" :key="`${command.type}:${command.id}`" type="button" class="explorer-menu-item" @click.stop="toggleQuickCommand(command)">
-            <div :class="isQuickCommandRunning(command) ? 'i-mdi-stop' : 'i-mdi-play'" />
-            <span class="truncate">{{ quickCommandLabel(command) }}</span>
-          </button>
-        </div>
         <button v-if="gitKnown" type="button" class="explorer-project-action explorer-action-git" :title="gitDirtyCount > 0 ? `Git（${gitDirtyCount} 项变更）` : 'Git'" @click.stop="emitProjectAction('git')">
           <div class="i-mdi-source-branch" />
           <span v-if="gitDirtyCount > 0" class="explorer-action-count">{{ gitDirtyCount }}</span>
@@ -267,58 +242,15 @@ onBeforeUnmount(() => {
         <button type="button" class="explorer-project-action explorer-action-secondary" title="文件夹" @click.stop="emitProjectAction('folder')">
           <div class="i-mdi-folder-open-outline" />
         </button>
-        <button type="button" class="explorer-project-action explorer-action-more" :title="moreOpen ? '收起更多操作' : '更多操作'" :aria-expanded="moreOpen" @click.stop="toggleMore">
+        <button
+          type="button"
+          class="explorer-project-action explorer-action-more"
+          :title="t('dashboard.moreActions')"
+          :aria-expanded="menuTrigger === 'more'"
+          @click.stop="showProjectMenu($event, 'more')"
+        >
           <div class="i-mdi-dots-horizontal" />
         </button>
-        <div v-if="moreOpen" class="explorer-action-menu explorer-more-menu" @click.stop>
-          <template v-if="quickCommands.length > 0">
-            <button
-              v-for="command in quickCommands"
-              :key="`more:${command.type}:${command.id}`"
-              type="button"
-              class="explorer-menu-item"
-              :title="quickCommandMenuLabel(command)"
-              @click.stop="toggleQuickCommand(command)"
-            >
-              <div :class="isQuickCommandRunning(command) ? 'i-mdi-stop' : 'i-mdi-play'" />
-              <span>{{ quickCommandMenuLabel(command) }}</span>
-            </button>
-            <div class="explorer-menu-separator" />
-          </template>
-          <button v-if="gitKnown" type="button" class="explorer-menu-item" @click.stop="emitProjectAction('git')">
-            <div class="i-mdi-source-branch" />
-            <span>Git</span>
-          </button>
-          <button type="button" class="explorer-menu-item" @click.stop="emitProjectAction('terminal')">
-            <div class="i-mdi-console-line" />
-            <span>{{ t('dashboard.openInTerminal') }}</span>
-          </button>
-          <button type="button" class="explorer-menu-item" @click.stop="emitProjectAction('editor')">
-            <div class="i-mdi-code-tags" />
-            <span>{{ t('dashboard.openInEditor') }}</span>
-          </button>
-          <button type="button" class="explorer-menu-item" @click.stop="emitProjectAction('folder')">
-            <div class="i-mdi-folder-open-outline" />
-            <span>{{ t('dashboard.openFolder') }}</span>
-          </button>
-          <div class="explorer-menu-separator" />
-          <button type="button" class="explorer-menu-item" @click.stop="emitProjectAction('edit')">
-            <div class="i-mdi-pencil-outline" />
-            <span>{{ t('dashboard.editProject') }}</span>
-          </button>
-          <button type="button" class="explorer-menu-item" @click.stop="emitProjectAction('scan')">
-            <div class="i-mdi-file-tree-outline" />
-            <span>{{ t('dashboard.manageSubProjects') }}</span>
-          </button>
-          <button type="button" class="explorer-menu-item" @click.stop="emitProjectAction('pin')">
-            <div :class="project.pinned ? 'i-mdi-pin-off-outline' : 'i-mdi-pin-outline'" />
-            <span>{{ project.pinned ? t('dashboard.unpinProject') : t('dashboard.pinProject') }}</span>
-          </button>
-          <button type="button" class="explorer-menu-item danger" @click.stop="emitProjectAction('delete')">
-            <div class="i-mdi-delete-outline" />
-            <span>{{ t('dashboard.deleteProject') }}</span>
-          </button>
-        </div>
       </div>
     </div>
 
@@ -338,6 +270,7 @@ onBeforeUnmount(() => {
         :git-status-maps="gitStatusMaps"
         :selected-file-key="selectedFileKey"
         :selected-project-id="selectedProjectId"
+        :open-project-menu="openProjectMenu"
         @select-file="forwardSelectFile"
         @open-file="forwardOpenFile"
         @project-action="forwardProjectAction"
@@ -353,6 +286,7 @@ onBeforeUnmount(() => {
         :workspace-root-id="workspaceRootId"
         :depth="depth + 1"
         :selected-project-id="selectedProjectId"
+        :open-project-menu="openProjectMenu"
         :show-hidden="showHidden"
         :show-heavy="showHeavy"
         :git-status-maps="gitStatusMaps"
@@ -386,7 +320,6 @@ onBeforeUnmount(() => {
 .explorer-project-row {
   min-height: calc(var(--app-control-height-sm) + 3px);
   border-left: 2px solid transparent;
-  border-bottom: 1px solid color-mix(in srgb, var(--app-border) 54%, transparent);
   background: color-mix(in srgb, var(--app-surface-soft) 60%, transparent);
   font-weight: 700;
 }
@@ -562,61 +495,6 @@ onBeforeUnmount(() => {
   font-size: var(--app-font-meta);
   line-height: var(--app-line-height-caption);
   text-align: center;
-}
-.explorer-action-menu {
-  position: absolute;
-  top: calc(100% + 3px);
-  right: 0;
-  z-index: 30;
-  width: max-content;
-  min-width: 220px;
-  max-width: min(320px, calc(100vw - 16px));
-  overflow: hidden;
-  padding: 3px;
-  border: 1px solid var(--app-border);
-  border-radius: 5px;
-  background: var(--app-surface-raised, var(--app-surface));
-  box-shadow: var(--app-shadow-md, 0 8px 24px rgba(0, 0, 0, 0.2));
-  color: var(--app-text-secondary);
-}
-.explorer-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: var(--app-control-height-sm);
-  padding: 4px 7px;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: inherit;
-  font-size: var(--app-font-control);
-  line-height: var(--app-line-height-control);
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.explorer-menu-item > div {
-  flex: 0 0 auto;
-}
-.explorer-menu-item > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.explorer-menu-separator {
-  height: 1px;
-  margin: 4px 0;
-  background: var(--app-border);
-}
-.explorer-menu-item:hover {
-  background: var(--app-primary-soft);
-  color: var(--app-primary);
-}
-.explorer-menu-item.danger:hover {
-  color: var(--app-danger);
 }
 @container (max-width: 340px) {
   .explorer-project-actions {

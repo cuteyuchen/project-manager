@@ -7,10 +7,12 @@
  * 层级之间用颜色区分：「二级套三级」时二级容器和三级叶子都会出现。
  * 一级项目本身不在这里，它由左侧下拉框选择。
  */
-import { computed, nextTick, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Project } from '../../types';
 import { useGitStore } from '../../stores/git';
+import { createFrameScheduler } from '../../utils/frameScheduler';
+import { formatProjectDisplayName } from '../../utils/projectDisplayName';
 import { collectSubProjectRows } from '../../utils/projectTree';
 
 const props = withDefaults(defineProps<{
@@ -29,6 +31,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   (event: 'select', project: Project): void;
+  (event: 'content-width', width: number): void;
 }>();
 
 const { t } = useI18n();
@@ -36,7 +39,6 @@ const gitStore = useGitStore();
 
 const chips = computed(() => collectSubProjectRows(props.projects, props.rootId));
 const rootProject = computed(() => props.projects.find(p => p.id === props.rootId) || null);
-const switcherRef = useTemplateRef<HTMLElement>('switcherRef');
 
 const allProjects = computed<Project[]>(() => {
   const result: Project[] = [];
@@ -78,14 +80,61 @@ function isRunning(projectId: string): boolean {
   return (props.runningCountByProjectId?.[projectId] || 0) > 0;
 }
 
-/** 子项目多到换行/滚动时，保证高亮项在可视区内 */
-watch(() => [props.rootId, props.currentProjectId, chips.value.length], () => {
-  void nextTick(() => {
-    switcherRef.value
-      ?.querySelector<HTMLElement>('.sub-project-chip.is-active')
-      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+/***********************横向滚动*********************/
+const switcherRef = useTemplateRef<HTMLElement>('switcherRef');
+const scrollViewportRef = useTemplateRef<HTMLElement>('scrollViewportRef');
+const projectChipsRef = useTemplateRef<HTMLElement>('projectChipsRef');
+const hasOverflow = shallowRef(false);
+const canScrollLeft = shallowRef(false);
+const canScrollRight = shallowRef(false);
+
+function updateScrollEdges(): void {
+  const viewport = scrollViewportRef.value;
+  if (!viewport) return;
+  canScrollLeft.value = viewport.scrollLeft > 0;
+  canScrollRight.value = viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - 1;
+}
+
+watch([switcherRef, projectChipsRef], ([switcher, projectChips], _, onCleanup) => {
+  if (!switcher || !projectChips) {
+    hasOverflow.value = false;
+    emit('content-width', 0);
+    return;
+  }
+  const layout = createFrameScheduler<void>(() => {
+    const width = projectChips.offsetWidth;
+    // 以两侧箭头出现前的可用宽度判断溢出，避免箭头本身使滚动栏一直处于溢出状态。
+    hasOverflow.value = width > switcher.clientWidth;
+    emit('content-width', width);
+    void nextTick(updateScrollEdges);
+  }, requestAnimationFrame, cancelAnimationFrame);
+  const observer = new ResizeObserver(() => layout.schedule());
+  observer.observe(switcher);
+  observer.observe(projectChips);
+  onCleanup(() => {
+    observer.disconnect();
+    layout.cancel();
   });
-}, { immediate: true });
+}, { flush: 'post' });
+
+watch([scrollViewportRef, () => props.currentProjectId, () => props.rootId, () => chips.value.length, hasOverflow], () => {
+  scrollViewportRef.value
+    ?.querySelector<HTMLElement>('.sub-project-chip.is-active')
+    ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}, { flush: 'post' });
+
+function scrollByPage(direction: -1 | 1): void {
+  const viewport = scrollViewportRef.value;
+  if (!viewport) return;
+  viewport.scrollBy({ left: direction * viewport.clientWidth, behavior: 'smooth' });
+}
+
+function scrollProjects(event: WheelEvent): void {
+  const element = scrollViewportRef.value;
+  if (!element || event.ctrlKey || event.deltaX || element.scrollWidth <= element.clientWidth) return;
+  event.preventDefault();
+  element.scrollLeft += event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1);
+}
 
 /** 层级只用于取色，超过三级按最深一级处理 */
 function depthClass(depth: number): string {
@@ -94,53 +143,81 @@ function depthClass(depth: number): string {
 </script>
 
 <template>
-  <div v-if="chips.length > 0 && rootProject" ref="switcherRef" class="sub-project-switcher" role="tablist">
-    <!-- 父级/根级项目胶囊 -->
+  <div v-if="chips.length > 0 && rootProject" ref="switcherRef" class="sub-project-switcher">
     <button
+      v-if="hasOverflow"
       type="button"
-      role="tab"
-      class="sub-project-chip is-depth-1"
-      :class="{ 'is-active': rootProject.id === currentProjectId }"
-      :title="rootProject.path || rootProject.name"
-      :aria-selected="rootProject.id === currentProjectId"
-      @click.stop="emit('select', rootProject)"
+      class="sub-project-scroll-button"
+      :disabled="!canScrollLeft"
+      :title="t('dashboard.scrollSubProjectsLeft')"
+      :aria-label="t('dashboard.scrollSubProjectsLeft')"
+      @click.stop="scrollByPage(-1)"
     >
-      <span v-if="rootProject.id === currentProjectId" class="i-mdi-check sub-project-chip-check" aria-hidden="true" />
-      <span
-        v-if="isRunning(rootProject.id)"
-        class="sub-project-chip-running"
-        :title="t('dashboard.running')"
-      />
-      <span class="i-mdi-folder-home-outline text-xs shrink-0 opacity-80" aria-hidden="true" />
-      <span class="sub-project-chip-name">{{ rootProject.name }}</span>
-      <span v-if="branchById[rootProject.id]" class="sub-project-chip-branch" :title="branchById[rootProject.id]">
-        <span class="i-mdi-source-branch" aria-hidden="true" />
-        <span class="sub-project-chip-branch-name">{{ branchById[rootProject.id] }}</span>
-      </span>
+      <span class="i-mdi-chevron-left" aria-hidden="true" />
     </button>
-    <!-- 子级项目胶囊 -->
+    <div ref="scrollViewportRef" class="sub-project-scroll-viewport" @wheel="scrollProjects" @scroll.passive="updateScrollEdges">
+      <div ref="projectChipsRef" class="sub-project-chips" role="tablist">
+        <!-- 父级/根级项目胶囊 -->
+        <button
+          type="button"
+          role="tab"
+          class="sub-project-chip is-depth-1"
+          :class="{ 'is-active': rootProject.id === currentProjectId }"
+          :title="rootProject.name"
+          :aria-label="rootProject.name"
+          :aria-selected="rootProject.id === currentProjectId"
+          @click.stop="emit('select', rootProject)"
+        >
+          <span v-if="rootProject.id === currentProjectId" class="i-mdi-check sub-project-chip-check" aria-hidden="true" />
+          <span
+            v-if="isRunning(rootProject.id)"
+            class="sub-project-chip-running"
+            :title="t('dashboard.running')"
+          />
+          <span class="i-mdi-folder-home-outline text-xs shrink-0 opacity-80" aria-hidden="true" />
+          <span class="sub-project-chip-name">{{ formatProjectDisplayName(rootProject.name) }}</span>
+          <span v-if="branchById[rootProject.id]" class="sub-project-chip-branch" :title="branchById[rootProject.id]">
+            <span class="i-mdi-source-branch" aria-hidden="true" />
+            <span class="sub-project-chip-branch-name">{{ branchById[rootProject.id] }}</span>
+          </span>
+        </button>
+        <!-- 子级项目胶囊 -->
+        <button
+          v-for="chip in chips"
+          :key="chip.project.id"
+          type="button"
+          role="tab"
+          class="sub-project-chip"
+          :class="[depthClass(chip.depth), { 'is-active': chip.project.id === currentProjectId }]"
+          :title="chip.project.name"
+          :aria-label="chip.project.name"
+          :aria-selected="chip.project.id === currentProjectId"
+          @click.stop="emit('select', chip.project)"
+        >
+          <span v-if="chip.project.id === currentProjectId" class="i-mdi-check sub-project-chip-check" aria-hidden="true" />
+          <span
+            v-if="isRunning(chip.project.id)"
+            class="sub-project-chip-running"
+            :title="t('dashboard.running')"
+          />
+          <span class="sub-project-chip-name">{{ formatProjectDisplayName(chip.project.name) }}</span>
+          <span v-if="branchById[chip.project.id]" class="sub-project-chip-branch" :title="branchById[chip.project.id]">
+            <span class="i-mdi-source-branch" aria-hidden="true" />
+            <span class="sub-project-chip-branch-name">{{ branchById[chip.project.id] }}</span>
+          </span>
+        </button>
+      </div>
+    </div>
     <button
-      v-for="chip in chips"
-      :key="chip.project.id"
+      v-if="hasOverflow"
       type="button"
-      role="tab"
-      class="sub-project-chip"
-      :class="[depthClass(chip.depth), { 'is-active': chip.project.id === currentProjectId }]"
-      :title="chip.project.path || chip.project.name"
-      :aria-selected="chip.project.id === currentProjectId"
-      @click.stop="emit('select', chip.project)"
+      class="sub-project-scroll-button"
+      :disabled="!canScrollRight"
+      :title="t('dashboard.scrollSubProjectsRight')"
+      :aria-label="t('dashboard.scrollSubProjectsRight')"
+      @click.stop="scrollByPage(1)"
     >
-      <span v-if="chip.project.id === currentProjectId" class="i-mdi-check sub-project-chip-check" aria-hidden="true" />
-      <span
-        v-if="isRunning(chip.project.id)"
-        class="sub-project-chip-running"
-        :title="t('dashboard.running')"
-      />
-      <span class="sub-project-chip-name">{{ chip.project.name }}</span>
-      <span v-if="branchById[chip.project.id]" class="sub-project-chip-branch" :title="branchById[chip.project.id]">
-        <span class="i-mdi-source-branch" aria-hidden="true" />
-        <span class="sub-project-chip-branch-name">{{ branchById[chip.project.id] }}</span>
-      </span>
+      <span class="i-mdi-chevron-right" aria-hidden="true" />
     </button>
   </div>
 </template>
@@ -148,24 +225,58 @@ function depthClass(depth: number): string {
 <style scoped>
 .sub-project-switcher {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--app-toolbar-gap);
   min-width: 0;
-  max-height: 68px;
+}
+.sub-project-scroll-viewport {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.sub-project-scroll-viewport::-webkit-scrollbar {
+  display: none;
+}
+.sub-project-chips {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--app-toolbar-gap);
+  width: max-content;
   padding: 2px 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
+}
+.sub-project-scroll-button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: var(--app-control-height-sm);
+  height: var(--app-control-height-sm);
+  padding: 0;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-sm);
+  background: var(--app-surface-soft);
+  color: var(--app-text-secondary);
+  font-size: 16px;
+  cursor: pointer;
+}
+.sub-project-scroll-button:hover:not(:disabled),
+.sub-project-scroll-button:focus-visible {
+  background: var(--app-primary-soft);
+  color: var(--app-primary);
+}
+.sub-project-scroll-button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 .sub-project-chip {
   --chip-accent: var(--app-primary);
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: none;
-  min-height: 28px;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 var(--app-control-padding-x);
   border: 1px solid color-mix(in srgb, var(--chip-accent) 24%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--chip-accent) 5%, transparent);
@@ -227,9 +338,6 @@ function depthClass(depth: number): string {
   align-items: center;
   gap: 2px;
   flex: 0 0 auto;
-  min-width: 0;
-  padding-left: 6px;
-  border-left: 1px solid color-mix(in srgb, var(--chip-accent) 24%, transparent);
   color: color-mix(in srgb, var(--app-text-muted) 88%, var(--chip-accent));
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   font-size: var(--app-font-caption);
@@ -241,12 +349,8 @@ function depthClass(depth: number): string {
   font-size: var(--app-font-caption);
   opacity: 0.85;
 }
-.sub-project-chip-branch-name {
-  white-space: nowrap;
-}
 /* 选中态是实心底色，分支和运行圆点一起反色，否则读不清 */
 .sub-project-chip.is-active .sub-project-chip-branch {
-  border-left-color: rgba(255, 255, 255, 0.42);
   color: rgba(255, 255, 255, 0.86);
 }
 .sub-project-chip.is-active .sub-project-chip-running {
@@ -273,7 +377,6 @@ function depthClass(depth: number): string {
   color: #0b1120;
 }
 :global(html.dark) .sub-project-chip.is-active .sub-project-chip-branch {
-  border-left-color: rgba(11, 17, 32, 0.35);
   color: rgba(11, 17, 32, 0.72);
 }
 :global(html.dark) .sub-project-chip.is-active .sub-project-chip-running {

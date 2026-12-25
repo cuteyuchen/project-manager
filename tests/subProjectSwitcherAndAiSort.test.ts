@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Project, WorkspaceTab } from '../src/types.ts';
 import { useNavMemoryStore } from '../src/stores/navMemory.ts';
+import { formatProjectDisplayName } from '../src/utils/projectDisplayName.ts';
 import { setActivePinia, createPinia } from 'pinia';
 
 const root = process.cwd();
@@ -13,13 +14,27 @@ const panel = read('src/components/dashboard/ProjectManagementPanel.vue');
 const settingsView = read('src/views/Settings.vue');
 const navMemorySource = read('src/stores/navMemory.ts');
 
-/***********************1. 快捷切换项目按钮高度与文字完整展示*********************/
-// 按钮高度增加（至少 28px），不设置 240px 限制，项目名称和分支名不截断省略
+/***********************1. 快捷切换项目的名称和横向滚动*********************/
+assert.equal(formatProjectDisplayName('backend'), 'backend');
+assert.equal(formatProjectDisplayName('abcdefghijklmnop'), 'abcdefghijklmnop');
+assert.equal(formatProjectDisplayName('abcdefghijklmnopq'), 'abcdefghijklmnop…');
+assert.equal(formatProjectDisplayName('测'.repeat(17)), `${'测'.repeat(16)}…`);
+assert.equal(formatProjectDisplayName(`${'测'.repeat(15)}🚀子项目`), `${'测'.repeat(15)}🚀…`, '截断时不能切断一个字符的代理对');
+
 assert(/height:\s*28px/.test(subSwitcher), '胶囊高度应增加到至少 28px');
-assert(!/max-width:\s*240px/.test(subSwitcher), '胶囊不应限制 240px 最大宽度');
-assert(!/\.sub-project-chip-name\s*\{[^}]*text-overflow:\s*ellipsis/s.test(subSwitcher), '项目名称不应使用省略号截断');
+for (const name of ['rootProject.name', 'chip.project.name']) {
+  assert(subSwitcher.includes(`formatProjectDisplayName(${name})`));
+  assert(subSwitcher.includes(`:title="${name}"`), '胶囊悬浮应显示完整项目名称');
+}
 assert(!/\.sub-project-chip-branch-name\s*\{[^}]*text-overflow:\s*ellipsis/s.test(subSwitcher), '分支名称不应使用省略号截断');
-assert(/white-space:\s*nowrap/.test(subSwitcher), '项目名与分支名应单行完整呈现');
+assert.match(subSwitcher, /\.sub-project-chips\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*width:\s*max-content;/, '子项目应放在同一行');
+assert.match(subSwitcher, /\.sub-project-scroll-viewport\s*\{[^}]*overflow-x:\s*auto;[^}]*scrollbar-width:\s*none;/, '滚动容器应隐藏原生滚动条');
+assert.match(subSwitcher, /\.sub-project-scroll-viewport::-webkit-scrollbar\s*\{[^}]*display:\s*none;/, 'WebView 也应隐藏原生滚动条');
+assert.match(subSwitcher, /hasOverflow\.value = width > switcher\.clientWidth/, '箭头只应在胶囊放不下时出现');
+assert.match(subSwitcher, /v-if="hasOverflow"[^>]*:disabled="!canScrollLeft"[^>]*scrollByPage\(-1\)/);
+assert.match(subSwitcher, /v-if="hasOverflow"[^>]*:disabled="!canScrollRight"[^>]*scrollByPage\(1\)/);
+assert(subSwitcher.includes('@wheel="scrollProjects"'), '鼠标滚轮应能浏览横向超出的项目');
+assert.match(subSwitcher, /querySelector<HTMLElement>\('\.sub-project-chip\.is-active'\)\s*\?\.scrollIntoView/, '切换项目后应滚到选中项');
 
 /***********************2. 切换项目记住每个项目上次选中的菜单*********************/
 // Mock localStorage

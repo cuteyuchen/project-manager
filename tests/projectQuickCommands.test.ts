@@ -5,6 +5,7 @@ import type { Project } from '../src/types.ts';
 import {
   getAvailableProjectQuickCommands,
   getDefaultProjectQuickCommands,
+  getProjectQuickCommandLabel,
   resolveProjectQuickCommands,
 } from '../src/utils/projectQuickCommands.ts';
 
@@ -46,6 +47,10 @@ assert.equal(resolveProjectQuickCommands({ ...project, quickCommands: [
   { type: 'custom', id: 'custom-dev' },
   { type: 'script', id: 'preview' },
 ] }).length, 3, '快捷命令最多 3 个');
+assert.equal(getProjectQuickCommandLabel(project, { type: 'custom', id: 'custom-dev' }, key => key), 'dev');
+assert.equal(getProjectQuickCommandLabel({
+  customCommands: [{ id: 'install', name: '旧安装命令', command: 'npm i', builtinId: 'install_dependencies' }],
+}, { type: 'custom', id: 'install' }, key => key === 'project.installDependencies' ? '安装依赖' : key), '安装依赖');
 
 /***********************快捷命令运行/停止入口*********************/
 const projectListItem = readFileSync(resolve(process.cwd(), 'src/components/ProjectListItem.vue'), 'utf8');

@@ -11,7 +11,7 @@ const dashboard = read('src/views/Dashboard.vue');
 
 /***********************共享管理面板架构*********************/
 assert(workspace.includes("import ProjectManagementPanel from './ProjectManagementPanel.vue';"));
-assert(/<ProjectManagementPanel :project="workspaceProject"\s*\/>/.test(workspace));
+assert(/<ProjectManagementPanel\b[^>]*:project="workspaceProject"/.test(workspace));
 assert(dialog.includes("import ProjectManagementPanel from './ProjectManagementPanel.vue';"));
 assert(/<ProjectManagementPanel[\s\S]*:project="project"/.test(dialog));
 

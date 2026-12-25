@@ -77,7 +77,7 @@ assert(
 );
 
 assert(
-  /<ProjectManagementPanel :project="workspaceProject"\s*\/>/.test(workspace),
+  /<ProjectManagementPanel\b[^>]*:project="workspaceProject"/.test(workspace),
   '完整工作区应把当前项目交给共享管理面板',
 );
 

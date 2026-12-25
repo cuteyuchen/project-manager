@@ -56,6 +56,7 @@ assert.match(
   '首次查询前必须等一次渲染，否则会先命中上一次选中、尚未移除 is-selected 的旧行',
 );
 assert.match(explorer, /function ensureRevealVisibility\(/, '隐藏目录/依赖目录中的文件需要自动打开显示开关');
+assert.match(explorer, /async function applyExplorerReveal[\s\S]*?expandPathForReveal\(projectId, relativePath\)/, '显式定位文件时仍应展开文件所在路径');
 assert.match(explorer, /explorerVisibilityForPath\(relativePath\)/, '定位前应按目标路径计算需要的显示开关');
 assert.match(explorer, /relativePathUnder\(parent\.path, child\.path\)/, '嵌套子项目需要逐级展开父项目中的物理目录');
 assert.match(explorer, /function consumePendingReveal\(\)[\s\S]*?applyExplorerReveal/, '挂载后应消费尚未处理的定位请求');

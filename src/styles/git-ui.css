@@ -44,6 +44,7 @@
   --git-radius-lg: var(--app-radius-md);
   --git-mono: var(--font-mono);
 
+  container: git-module / inline-size;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -105,23 +106,23 @@ html.dark .git-module {
   display: flex;
   gap: 2px;
   flex-shrink: 0;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--git-border);
-  background: color-mix(in srgb, var(--git-panel-raised) 88%, transparent);
-  backdrop-filter: blur(8px);
 }
 
 .git-module .git-tab {
-  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--app-control-height-sm);
+  min-width: var(--app-control-height-sm);
   border: none;
   background: transparent;
-  padding: 9px 12px 8px;
+  padding: 0 var(--app-control-padding-x);
   font-size: var(--app-font-control);
   font-weight: 600;
-  letter-spacing: 0.01em;
+  white-space: nowrap;
   color: var(--git-muted);
   cursor: pointer;
-  border-radius: var(--git-radius) var(--git-radius) 0 0;
+  border-radius: var(--git-radius);
   transition:
     color var(--app-duration-fast) var(--app-ease),
     background var(--app-duration-fast) var(--app-ease);
@@ -134,17 +135,34 @@ html.dark .git-module {
 
 .git-module .git-tab.is-active {
   color: var(--git-accent);
+  background: var(--git-accent-soft);
 }
 
-.git-module .git-tab.is-active::after {
-  content: '';
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: -1px;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--git-accent);
+.git-module .git-tab-icon {
+  display: none;
+}
+
+@container git-module (max-width: 560px) {
+  .git-module .git-toolbar,
+  .git-module .git-commit-header {
+    --git-toolbar-action-label: none;
+  }
+  .git-module .git-tabs .git-tab {
+    padding: 0 6px;
+  }
+  .git-module .git-tab-label {
+    display: none;
+  }
+  .git-module .git-tab-icon {
+    display: inline-block;
+  }
+}
+
+@media (max-height: 720px) {
+  .git-module .git-toolbar,
+  .git-module .git-commit-header {
+    --git-toolbar-action-label: none;
+  }
 }
 
 /***********************分割条*********************/
@@ -241,6 +259,10 @@ html.dark .git-module {
   overflow: hidden;
 }
 
+.git-module .git-scm-section.has-files {
+  flex: 1 1 0%;
+}
+
 .git-module .git-scm-section-header {
   display: flex;
   align-items: center;
@@ -329,16 +351,6 @@ html.dark .git-module {
   flex: 1;
   overflow: auto;
   min-height: 0;
-}
-
-.git-module .git-scm-list-empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  min-height: 36px;
-  color: color-mix(in srgb, var(--git-muted) 70%, transparent);
-  font-size: var(--app-font-meta);
 }
 
 .git-module .git-scm-file-row {
@@ -451,10 +463,6 @@ html.dark .git-module {
     linear-gradient(0deg, color-mix(in srgb, var(--git-accent) 3%, transparent), transparent 50%),
     var(--git-panel) !important;
   border-top: 1px solid var(--git-border);
-}
-
-.git-module .git-commit-header {
-  border-bottom-color: var(--git-border) !important;
 }
 
 .git-module .git-commit-textarea {
@@ -1053,4 +1061,40 @@ html.dark .git-module {
 
 .git-module *::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/***********************紧凑模式密度*********************/
+html[data-ui-size='compact'] .git-module .branch-chip {
+  gap: 4px;
+  padding: 3px 8px;
+}
+
+html[data-ui-size='compact'] .git-module .toolbar-smart {
+  padding: 3px 7px;
+}
+
+html[data-ui-size='compact'] .git-module .git-scm-section-header {
+  min-height: 24px;
+  gap: 4px;
+  padding: 2px 8px;
+}
+
+html[data-ui-size='compact'] .git-module .git-scm-file-row {
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 6px;
+}
+
+html[data-ui-size='compact'] .git-module .git-diff-header {
+  gap: 6px;
+  padding: 4px 8px;
+}
+
+html[data-ui-size='compact'] .git-module .git-commit-header {
+  padding-inline: 8px;
+}
+
+html[data-ui-size='compact'] .git-module .git-commit-input-wrap {
+  padding-inline: 4px;
 }

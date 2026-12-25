@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
-import { isEditableTarget } from '../src/composables/useAppShortcuts.ts';
+import { createRenderer, defineComponent } from 'vue';
+import { isEditableTarget, useAppShortcuts } from '../src/composables/useAppShortcuts.ts';
 import {
   isShortcutEvent,
   shortcutFromKeyboardEvent,
@@ -158,11 +159,78 @@ assert.equal(isEditableTarget(fakeElement('BUTTON')), false, '按钮上应正常
 assert.equal(isEditableTarget(fakeElement('DIV')), false, '普通元素上应正常触发');
 assert.equal(isEditableTarget(null), false, 'target 为空时不应报错');
 
+/***********************工作区搜索键的输入焦点和生命周期*********************/
+const keydownListeners = new Map<(event: KeyboardEvent) => void, boolean>();
+let hasOpenDialog = false;
+(globalThis as Record<string, unknown>).document = {
+  addEventListener(_type: string, listener: (event: KeyboardEvent) => void, capture: boolean) {
+    keydownListeners.set(listener, capture);
+  },
+  removeEventListener(_type: string, listener: (event: KeyboardEvent) => void, capture: boolean) {
+    if (keydownListeners.get(listener) === capture) keydownListeners.delete(listener);
+  },
+  querySelectorAll() {
+    return hasOpenDialog ? [{ checkVisibility: () => true }] : [];
+  },
+};
+const renderer = createRenderer({
+  patchProp() {},
+  insert() {},
+  remove() {},
+  createElement: () => ({}),
+  createText: () => ({}),
+  createComment: () => ({}),
+  setText() {},
+  setElementText() {},
+  parentNode: () => null,
+  nextSibling: () => null,
+});
+const openedSearchModes: string[] = [];
+const shortcutsApp = renderer.createApp(defineComponent({
+  setup() {
+    useAppShortcuts([
+      { keys: 'CommandOrControl+P', handler: () => openedSearchModes.push('files') },
+      { keys: 'CommandOrControl+Shift+F', handler: () => openedSearchModes.push('content') },
+    ], { capture: true });
+    return () => null;
+  },
+}));
+shortcutsApp.mount({});
+assert.deepEqual([...keydownListeners.values()], [true], '工作区搜索应先于目标输入控件处理按键');
+
+let consumed = 0;
+let stopped = 0;
+function pressShortcut(init: Partial<KeyboardEvent> & { key: string }): void {
+  const event = {
+    ...keyEvent(init),
+    ...init,
+    preventDefault: () => { consumed += 1; },
+    stopPropagation: () => { stopped += 1; },
+  } as KeyboardEvent;
+  for (const listener of keydownListeners.keys()) listener(event);
+}
+
+pressShortcut({ key: 'p', ctrlKey: true, target: fakeElement('TEXTAREA') });
+pressShortcut({ key: 'F', metaKey: true, shiftKey: true, target: fakeElement('DIV', { contentEditable: true }) });
+pressShortcut({ key: 'p', ctrlKey: true, isComposing: true });
+hasOpenDialog = true;
+pressShortcut({ key: 'p', ctrlKey: true });
+hasOpenDialog = false;
+shortcutsApp.unmount();
+pressShortcut({ key: 'p', ctrlKey: true });
+assert.deepEqual(openedSearchModes, ['files', 'content']);
+assert.equal(consumed, 2);
+assert.equal(stopped, 2);
+assert.equal(keydownListeners.size, 0);
+
 /***********************源码约束*********************/
 
 const root = process.cwd();
 const composable = readFileSync(resolve(root, 'src/composables/useAppShortcuts.ts'), 'utf8');
 const workspace = readFileSync(resolve(root, 'src/components/dashboard/ProjectWorkspace.vue'), 'utf8');
+const managementPanel = readFileSync(resolve(root, 'src/components/dashboard/ProjectManagementPanel.vue'), 'utf8');
+const quickDialog = readFileSync(resolve(root, 'src/components/dashboard/ProjectManagementDialog.vue'), 'utf8');
+const editor = readFileSync(resolve(root, 'src/components/dashboard/WorkspaceEditor.vue'), 'utf8');
 const dashboard = readFileSync(resolve(root, 'src/views/Dashboard.vue'), 'utf8');
 const app = readFileSync(resolve(root, 'src/App.vue'), 'utf8');
 const settingsView = readFileSync(resolve(root, 'src/views/Settings.vue'), 'utf8');
@@ -229,6 +297,14 @@ assert(
   '工作区应绑定 Alt+← 返回项目列表',
 );
 assert(!/sidebarMenuShortcuts/.test(workspace), '工作区不应占用 Ctrl+1~5，否则会与左侧菜单导航冲突');
+assert.match(workspace, /keys: 'CommandOrControl\+P'[\s\S]*?openSearch\('files'\)/);
+assert.match(workspace, /keys: 'CommandOrControl\+Shift\+F'[\s\S]*?openSearch\('content'\)/);
+assert.match(managementPanel, /<\/Transition>[\s\S]*?<WorkspaceSearchModal\s+v-if="editorEnabled && activeProject"/, '搜索弹窗不应随编辑器页签挂载');
+assert.match(managementPanel, /@open-file="openEditorFile"/);
+assert.match(managementPanel, /editorLocation\.value = \{ projectId: project\.id, relativePath, line \};\s*selectTab\('editor'\);/);
+assert.match(editor, /:initial-line="revealLine"/);
+assert.doesNotMatch(editor, /<WorkspaceSearchModal|handleEditorKeydown/);
+assert.match(quickDialog, /:editor-enabled="false"/, '快速管理弹窗应继续只提供管理面板功能');
 assert(
   /SetAreBrowserAcceleratorKeysEnabled\(false\)/.test(tauriLib),
   'Windows WebView2 必须关闭浏览器加速键，否则方案键位到不了前端',

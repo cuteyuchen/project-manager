@@ -1,12 +1,15 @@
 <script setup lang="ts">
 /***********************项目管理共用面板*********************/
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { ElMessage } from 'element-plus';
+import { api } from '../../api';
 import type { Project, WorkspaceTab } from '../../types';
 import { useProjectStore } from '../../stores/project';
 import { useRunHistoryStore } from '../../stores/runHistory';
 import { useGitStore } from '../../stores/git';
 import { useNavMemoryStore } from '../../stores/navMemory.ts';
+import { useWorkspaceEditorStore } from '../../stores/workspaceEditor';
 import { resolveWorkspaceTabFallback } from '../../utils/workspaceTabFallback.ts';
 import ConsoleView from '../ConsoleView.vue';
 import GitView from '../git/GitView.vue';
@@ -14,7 +17,11 @@ import FileManager from '../FileManager.vue';
 import ProjectMemo from '../ProjectMemo.vue';
 import FrontendEnvPanel from '../FrontendEnvPanel.vue';
 import WorkspaceEditor from './WorkspaceEditor.vue';
+import WorkspaceSearchModal, { type WorkspaceSearchMode } from './WorkspaceSearchModal.vue';
+import { fileKind } from '../../utils/fileTypes';
+import { joinAbsolutePath } from '../../utils/workspacePath';
 import { getRunnableProjectScripts } from '../../utils/projectCommands';
+import { formatProjectDisplayName } from '../../utils/projectDisplayName';
 import { createFrameScheduler } from '../../utils/frameScheduler.ts';
 
 const KEEP_ALIVE_MAX = 15;
@@ -38,6 +45,7 @@ const { t } = useI18n();
 const projectStore = useProjectStore();
 const runHistoryStore = useRunHistoryStore();
 const gitStore = useGitStore();
+const editorStore = useWorkspaceEditorStore();
 const navMemory = useNavMemoryStore();
 
 /***********************项目能力与页签回退*********************/
@@ -116,6 +124,46 @@ function selectTab(tab: WorkspaceTab, remember = true): void {
   }
 }
 
+/***********************工作区搜索与编辑器定位*********************/
+const workspaceEditor = useTemplateRef<InstanceType<typeof WorkspaceEditor>>('workspaceEditor');
+const searchMode = ref<WorkspaceSearchMode>('files');
+const searchOpen = ref(false);
+const editorLocation = shallowRef<{ projectId: string; relativePath: string; line?: number } | null>(null);
+
+function openSearch(mode: WorkspaceSearchMode): void {
+  if (!props.editorEnabled || !activeProject.value) return;
+  searchMode.value = mode;
+  searchOpen.value = true;
+}
+
+function closeSearch(): void {
+  searchOpen.value = false;
+}
+
+watch(() => props.project?.id, closeSearch);
+onDeactivated(closeSearch);
+
+/** 搜索和编辑器内的文件链接共用打开入口，选中结果后才切换到编辑器。 */
+async function openEditorFile(relativePath: string, line?: number): Promise<void> {
+  const project = activeProject.value;
+  if (!project) return;
+  closeSearch();
+  try {
+    if (fileKind(relativePath) === 'binary') {
+      await api.openPath(joinAbsolutePath(project.path, relativePath));
+      return;
+    }
+    const opening = editorStore.openFile(project, relativePath);
+    editorLocation.value = { projectId: project.id, relativePath, line };
+    selectTab('editor');
+    projectStore.requestExplorerReveal(project.id, relativePath);
+    await opening;
+  } catch (error) {
+    ElMessage.error(String(error));
+  }
+}
+
+/***********************项目切换与导航记忆*********************/
 watch(
   () => [activeProject.value?.id, activeProject.value?.path] as const,
   ([projectId, projectPath], previous) => {
@@ -198,6 +246,7 @@ const gitChangesCount = computed(() => {
 });
 
 const tabScrollContainer = useTemplateRef<HTMLElement>('tabScrollContainer');
+const tabGroup = useTemplateRef<HTMLElement>('tabGroup');
 const canScrollLeft = ref(false);
 const canScrollRight = ref(false);
 let tabResizeObserver: ResizeObserver | null = null;
@@ -233,6 +282,7 @@ onMounted(() => {
   if (tabScrollContainer.value) {
     const observer = new ResizeObserver(() => tabOverflowScheduler.schedule());
     observer.observe(tabScrollContainer.value);
+    if (tabGroup.value) observer.observe(tabGroup.value);
     tabResizeObserver = observer;
   }
 });
@@ -247,34 +297,37 @@ watch([activeProject, hasRunnableCommands, hasGitRepo, hasFrontendEnv, () => pro
   void nextTick(checkTabOverflow);
 });
 
-defineExpose({ activate });
+defineExpose({ activate, openSearch });
 </script>
 
 <template>
   <div class="project-management-panel flex-1 min-w-0 w-full h-full min-h-0 flex flex-col overflow-hidden app-workspace-panel">
     <div
-      class="workspace-topbar app-workspace-topbar flex items-center border-b px-3 shrink-0 min-w-0"
+      class="workspace-topbar app-workspace-topbar flex items-center border-b shrink-0 min-w-0"
       :class="{ 'project-management-panel-titleless': !showTitle }"
     >
-      <div v-if="showTitle" class="project-title-group flex items-center gap-2 pr-3 mr-2 shrink-0 min-w-0">
-        <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200 truncate max-w-40 tracking-tight">
-          {{ activeProject?.name }}
+      <div v-if="showTitle" class="project-title-group min-w-0" :title="activeProject?.name">
+        <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200 truncate tracking-tight">
+          {{ formatProjectDisplayName(activeProject?.name ?? '') }}
         </h3>
       </div>
       <button v-show="canScrollLeft" @click="scrollTabs('left')" class="toolbar-scroll-btn shrink-0" :title="t('dashboard.scrollTabsLeft')">
         <div class="i-mdi-chevron-left text-base" />
       </button>
-      <div ref="tabScrollContainer" @scroll="checkTabOverflow" class="flex items-center overflow-x-auto scrollbar-none min-w-0 flex-1 py-2 px-1">
-        <div class="workspace-tab-group">
+      <div ref="tabScrollContainer" @scroll="checkTabOverflow" class="flex items-center overflow-x-auto scrollbar-none min-w-0 flex-1">
+        <div ref="tabGroup" class="workspace-tab-group">
           <button
             v-if="hasRunnableCommands"
             @click="selectTab('console')"
             class="workspace-tab-btn"
             :class="{ 'workspace-tab-btn-active': activeTab === 'console' }"
             :disabled="leafTabsDisabled"
+            :title="t('dashboard.console')"
+            :aria-label="t('dashboard.console')"
+            :aria-pressed="activeTab === 'console'"
           >
             <div class="i-mdi-console text-sm" />
-            <span>{{ t('dashboard.console') }}</span>
+            <span class="workspace-tab-label">{{ t('dashboard.console') }}</span>
           </button>
           <button
             v-if="hasGitRepo"
@@ -282,9 +335,12 @@ defineExpose({ activate });
             class="workspace-tab-btn"
             :class="{ 'workspace-tab-btn-active': activeTab === 'git' }"
             :disabled="leafTabsDisabled"
+            :title="t('git.title')"
+            :aria-label="gitChangesCount ? `${t('git.title')} · ${gitChangesCount}` : t('git.title')"
+            :aria-pressed="activeTab === 'git'"
           >
             <div class="i-mdi-git text-sm" />
-            <span>{{ t('git.title') }}</span>
+            <span class="workspace-tab-label">{{ t('git.title') }}</span>
             <span v-if="hasGitRepo && gitChangesCount > 0" class="workspace-tab-badge">{{ gitChangesCount }}</span>
           </button>
           <button
@@ -293,9 +349,12 @@ defineExpose({ activate });
             class="workspace-tab-btn"
             :class="{ 'workspace-tab-btn-active': activeTab === 'editor' }"
             :disabled="leafTabsDisabled"
+            :title="t('dashboard.editor')"
+            :aria-label="t('dashboard.editor')"
+            :aria-pressed="activeTab === 'editor'"
           >
             <div class="i-mdi-file-edit-outline text-sm" />
-            <span>{{ t('dashboard.editor') }}</span>
+            <span class="workspace-tab-label">{{ t('dashboard.editor') }}</span>
           </button>
           <button
             v-if="hasFrontendEnv"
@@ -303,17 +362,20 @@ defineExpose({ activate });
             class="workspace-tab-btn"
             :class="{ 'workspace-tab-btn-active': activeTab === 'env' }"
             :disabled="leafTabsDisabled"
+            :title="t('dashboard.envSwitcher')"
+            :aria-label="t('dashboard.envSwitcher')"
+            :aria-pressed="activeTab === 'env'"
           >
             <div class="i-mdi-tune-variant text-sm" />
-            <span>{{ t('dashboard.envSwitcher') }}</span>
+            <span class="workspace-tab-label">{{ t('dashboard.envSwitcher') }}</span>
           </button>
-          <button @click="selectTab('files')" class="workspace-tab-btn" :class="{ 'workspace-tab-btn-active': activeTab === 'files' }">
+          <button @click="selectTab('files')" class="workspace-tab-btn" :class="{ 'workspace-tab-btn-active': activeTab === 'files' }" :title="t('dashboard.files')" :aria-label="t('dashboard.files')" :aria-pressed="activeTab === 'files'">
             <div class="i-mdi-folder-outline text-sm" />
-            <span>{{ t('dashboard.files') }}</span>
+            <span class="workspace-tab-label">{{ t('dashboard.files') }}</span>
           </button>
-          <button @click="selectTab('memo')" class="workspace-tab-btn" :class="{ 'workspace-tab-btn-active': activeTab === 'memo' }">
+          <button @click="selectTab('memo')" class="workspace-tab-btn" :class="{ 'workspace-tab-btn-active': activeTab === 'memo' }" :title="t('dashboard.memo')" :aria-label="t('dashboard.memo')" :aria-pressed="activeTab === 'memo'">
             <div class="i-mdi-note-text-outline text-sm" />
-            <span>{{ t('dashboard.memo') }}</span>
+            <span class="workspace-tab-label">{{ t('dashboard.memo') }}</span>
           </button>
         </div>
       </div>
@@ -345,7 +407,11 @@ defineExpose({ activate });
           <WorkspaceEditor
             v-else-if="activeTab === 'editor' && activeProject && editorEnabled"
             :key="`editor:${activeProject.id}`"
+            ref="workspaceEditor"
             :project="activeProject"
+            :reveal-target="editorLocation?.projectId === activeProject.id ? editorLocation : null"
+            @open-search="openSearch"
+            @open-file="openEditorFile"
           />
           <FrontendEnvPanel
             v-else-if="activeTab === 'env' && activeProject"
@@ -365,6 +431,15 @@ defineExpose({ activate });
         </KeepAlive>
       </Transition>
     </div>
+    <WorkspaceSearchModal
+      v-if="editorEnabled && activeProject"
+      :project="activeProject"
+      :mode="searchMode"
+      :open="searchOpen"
+      @close="closeSearch"
+      @open-file="openEditorFile"
+      @replaced="workspaceEditor?.refreshGitLineMarkers()"
+    />
   </div>
 </template>
 
@@ -385,13 +460,16 @@ defineExpose({ activate });
   opacity: 0;
 }
 .workspace-topbar {
-  box-shadow: inset 0 -1px 0 var(--app-border);
+  min-height: calc(var(--app-toolbar-control-size) + 2 * var(--app-toolbar-padding-y) + 1px);
+  padding: calc(var(--app-toolbar-padding-y) - 2px) var(--app-toolbar-padding-x);
+  box-shadow: none;
 }
 .project-management-panel-titleless {
-  padding-left: 20px;
-  padding-right: 20px;
+  padding-left: var(--app-panel-padding-x);
+  padding-right: var(--app-panel-padding-x);
 }
 .project-management-panel {
+  container: project-management-panel / inline-size;
   flex: 1 1 0%;
   width: 100%;
   height: 100%;
@@ -400,15 +478,15 @@ defineExpose({ activate });
   box-sizing: border-box;
 }
 .project-title-group {
-  padding: 3px 6px 3px 3px;
-  border-radius: var(--app-radius-lg);
+  max-width: min(180px, 28%);
+  margin-right: var(--app-toolbar-gap);
 }
 .toolbar-scroll-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 32px;
-  width: 32px;
+  height: var(--app-toolbar-control-size);
+  width: var(--app-toolbar-control-size);
   border: none;
   border-radius: var(--app-radius-md);
   background: var(--app-surface-soft);
@@ -424,7 +502,7 @@ defineExpose({ activate });
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 4px;
+  padding: 2px;
   border-radius: var(--app-radius-lg);
   background: var(--app-surface-soft);
   box-shadow: inset 0 0 0 1px var(--app-border);
@@ -432,8 +510,11 @@ defineExpose({ activate });
 .workspace-tab-btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
+  justify-content: center;
+  gap: var(--app-toolbar-gap);
+  min-height: var(--app-toolbar-control-size);
+  min-width: var(--app-toolbar-control-size);
+  padding: 0 var(--app-control-padding-x);
   border: none;
   border-radius: var(--app-radius-md);
   background: transparent;
@@ -442,6 +523,27 @@ defineExpose({ activate });
   font-weight: 600;
   white-space: nowrap;
   transition: background-color var(--app-duration-fast) var(--app-ease), color var(--app-duration-fast) var(--app-ease);
+}
+.workspace-tab-label {
+  display: var(--workspace-tab-label-display, inline);
+}
+
+@container project-management-panel (max-width: 760px) {
+  .workspace-tab-group {
+    --workspace-tab-label-display: none;
+  }
+  .workspace-tab-btn {
+    padding-inline: 6px;
+  }
+}
+
+@media (max-height: 720px) {
+  .workspace-tab-group {
+    --workspace-tab-label-display: none;
+  }
+  .workspace-tab-btn {
+    padding-inline: 6px;
+  }
 }
 .workspace-tab-btn:hover:not(:disabled) {
   color: var(--app-text);

@@ -12,6 +12,10 @@ const panel = read('src/components/dashboard/ProjectManagementPanel.vue');
 const workspace = read('src/components/dashboard/ProjectWorkspace.vue');
 const dashboard = read('src/views/Dashboard.vue');
 const gitStore = read('src/stores/git.ts');
+const gitView = read('src/components/git/GitView.vue');
+const gitToolbar = read('src/components/git/GitToolbar.vue');
+const gitCommitArea = read('src/components/git/GitCommitArea.vue');
+const gitStatus = read('src/components/git/GitStatusPanel.vue');
 
 /***********************非 Git 与常驻操作*********************/
 assert(!listItem.includes("t('dashboard.noGit')"), '一级项目行不应显示非 Git 的 No Git chip');
@@ -47,7 +51,40 @@ assert(
 assert(/class="project-management-panel flex-1 min-w-0 w-full h-full/.test(panel), '共享管理面板应提供 flex/width/height contract');
 assert(/v-if="hasGitRepo"[\s\S]*t\('git\.title'\)/.test(panel), 'Panel 的 Git 页签必须受 Git capability 控制');
 assert(/async function initRepo[\s\S]*isGitRepo\.value\[projectId\] = true[\s\S]*refreshSummaryAndStatus/.test(gitStore), '初始化 Git 后 store 应立即更新 capability 并刷新状态');
-assert(workspace.includes('<ProjectManagementPanel :project="workspaceProject" />') && dialog.includes('<ProjectManagementPanel'), 'Workspace 与 Dialog 必须共用 ProjectManagementPanel');
+assert(/<ProjectManagementPanel\b[^>]*:project="workspaceProject"/.test(workspace) && dialog.includes('<ProjectManagementPanel'), 'Workspace 与 Dialog 必须共用 ProjectManagementPanel');
+
+/***********************响应式顶栏与提交区*********************/
+for (const [source, label] of [
+  [dialog, '--project-dialog-action-label'],
+  [panel, '--workspace-tab-label-display'],
+]) {
+  assert.match(source, /@media \(max-height:/, '低窗口应切换图标模式');
+  assert(source.includes(`${label}: none`) && source.includes(':aria-label='), '隐藏文字的按钮应保留可访问名称');
+}
+assert.match(panel, /@container project-management-panel \(max-width:/, '工作区页签应按面板宽度切换图标模式');
+assert.match(dialog, /width: header\.clientWidth - identity\.offsetWidth - labeledActions\.offsetWidth - gap/, '弹窗应测量带文字的操作区占用的宽度');
+assert.match(dialog, /@content-width="subProjectsWidth = \$event"/, '弹窗应使用子项目的内容宽度计算顶栏是否放得下');
+assert.match(dialog, /return subProjectsNeeded <= available\.width/);
+assert.match(dialog, /:class="\{ 'is-icon-only': !actionLabelsFit \}"/);
+assert.match(dialog, /:title="action\.label"\s*:aria-label="action\.label"/);
+assert.match(dialog, /\.project-management-dialog-actions\.is-icon-only\s*\{[^}]*--project-dialog-action-label: none;/);
+assert.match(dialog, /\.project-management-dialog-actions,\s*\.project-management-dialog-action-measure\s*\{[^}]*flex-wrap:\s*nowrap;/);
+assert.match(dialog, /:title="projectTitle"[\s\S]*?formatProjectDisplayName\(projectTitle\)/, '弹窗标题应截断显示并保留完整名称提示');
+assert.match(gitView, /<GitToolbar\b[^>]*>\s*<template #tabs>\s*<div class="git-tabs">/);
+assert.match(gitToolbar, /class="branch-chip"[\s\S]*?<slot name="tabs"\s*\/>/);
+assert.match(
+  gitView,
+  /const commitPane = useSplitPane\(\{\s*initial:\s*108,\s*min:\s*108,\s*max:\s*400,[^}]*storageKey: 'git\.changes\.commitPane\.v2'/,
+  '提交区应以新默认高度打开并保留后续拖拽记忆',
+);
+assert.match(gitView, /@mousedown="commitPane\.onMouseDown"/, '提交区应可拖高以编辑多行内容');
+assert.match(gitCommitArea, /class="git-commit-header\b[\s\S]*?t\('git.commitMessage'\)[\s\S]*?class="git-commit-hint\b[\s\S]*?\{\{ commitHint \}\}/);
+assert.doesNotMatch(gitCommitArea, /class="git-commit-actions[^"]*justify-end/, '底部操作应铺满可用宽度');
+for (const button of ['primary', 'success']) {
+  assert.match(gitCommitArea, new RegExp(`class="git-commit-${button}[^"]*\\bflex-1\\b[^"]*\\bpy-1\\.5\\b`), '两个提交按钮应等宽并保留原来的纵向内边距');
+}
+assert.match(gitStatus, /const showStagedSplit = computed\(\(\) => hasStagedFiles\.value && hasPendingFiles\.value\)/);
+assert.match(gitStatus, /v-if="showStagedSplit"\s*class="git-split-h"/);
 
 /***********************同父级排序与筛选约束*********************/
 assert(treeNode.includes('useListDragSort'), '树节点子项目应复用 useListDragSort');

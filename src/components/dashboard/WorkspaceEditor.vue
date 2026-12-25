@@ -18,11 +18,19 @@ import {
 } from '../../utils/editorGitMarkers';
 import LightweightEditor from './LightweightEditor.vue';
 import ImageDocumentView from './ImageDocumentView.vue';
-import WorkspaceSearchModal, { type WorkspaceSearchMode } from './WorkspaceSearchModal.vue';
+import type { WorkspaceSearchMode } from './WorkspaceSearchModal.vue';
 import { useI18n } from 'vue-i18n';
-import { fileKind, getFileIconClass } from '../../utils/fileTypes';
+import { getFileIconClass } from '../../utils/fileTypes';
 
-const props = defineProps<{ project: Project }>();
+/***********************编辑器状态*********************/
+const props = defineProps<{
+  project: Project;
+  revealTarget?: { relativePath: string; line?: number } | null;
+}>();
+const emit = defineEmits<{
+  openSearch: [mode: WorkspaceSearchMode];
+  openFile: [relativePath: string, line?: number];
+}>();
 const { t } = useI18n();
 const projectStore = useProjectStore();
 const editorStore = useWorkspaceEditorStore();
@@ -32,6 +40,10 @@ const session = computed(() => editorStore.getSession(props.project.id));
 const activeDocument = computed(() => {
   const key = session.value.activePath;
   return key ? session.value.documents[key] || null : null;
+});
+const revealLine = computed(() => {
+  const target = props.revealTarget;
+  return target && activeDocument.value?.relativePath === target.relativePath ? target.line : undefined;
 });
 const saveBusy = ref(false);
 const conflictBusy = ref(false);
@@ -278,7 +290,6 @@ onActivated(() => {
   editorActive.value = true;
   void bindFocusListener();
   void checkExternalChanges();
-  window.addEventListener('keydown', handleEditorKeydown, true);
   queueGitLineMarkers(120);
   // 打开/切回编辑器页时，文件树立即定位到当前正在编辑的文件
   revealActiveDocument();
@@ -287,13 +298,10 @@ onActivated(() => {
 onDeactivated(() => {
   editorActive.value = false;
   unbindFocusListener();
-  window.removeEventListener('keydown', handleEditorKeydown, true);
-  searchOpen.value = false;
 });
 
 onBeforeUnmount(() => {
   unbindFocusListener();
-  window.removeEventListener('keydown', handleEditorKeydown, true);
   if (gitRefreshTimer) clearTimeout(gitRefreshTimer);
   if (gitMarkersTimer) clearTimeout(gitMarkersTimer);
 });
@@ -364,74 +372,14 @@ watch(
   { immediate: true },
 );
 
-/***********************快捷搜索（文件 / 全文）*********************/
-const searchOpen = ref(false);
-const searchMode = ref<WorkspaceSearchMode>('files');
-const revealLine = ref<number | undefined>(undefined);
+defineExpose({ refreshGitLineMarkers: () => queueGitLineMarkers(0) });
 
-function openSearch(mode: WorkspaceSearchMode): void {
-  searchMode.value = mode;
-  searchOpen.value = true;
-}
-
-function closeSearch(): void {
-  searchOpen.value = false;
-}
-
-async function openSearchResult(relativePath: string, line?: number): Promise<void> {
-  try {
-    const stat = await api.workspaceStat(props.project.path, relativePath);
-    if (!stat.exists) {
-      ElMessage.warning(`未找到对应文件: ${relativePath}`);
-      return;
-    }
-    if (stat.isDirectory) {
-      projectStore.requestExplorerReveal(props.project.id, relativePath);
-      return;
-    }
-    if (fileKind(relativePath) === 'binary') {
-      await api.openPath(joinAbsolutePath(props.project.path, relativePath));
-      return;
-    }
-    revealLine.value = line;
-    const opening = editorStore.openFile(props.project, relativePath);
-    projectStore.requestRightTab('editor', props.project.id);
-    projectStore.requestExplorerReveal(props.project.id, relativePath);
-    await opening;
-  } catch (error) {
-    ElMessage.error(String(error));
-  }
-}
-
-async function handleJumpToFile(target: { relativePath: string; line?: number }): Promise<void> {
-  await openSearchResult(target.relativePath, target.line);
-}
-
+/***********************外部链接*********************/
 async function handleOpenUrl(url: string): Promise<void> {
   try {
     await api.openUrl(url);
   } catch (error) {
     ElMessage.error(String(error));
-  }
-}
-
-function handleEditorKeydown(event: KeyboardEvent): void {
-  const mod = event.ctrlKey || event.metaKey;
-  if (!mod) return;
-  // 在可编辑控件里不抢快捷键，避免覆盖资源管理器重命名等输入
-  const target = event.target as HTMLElement | null;
-  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
-    return;
-  }
-  // CodeMirror 内也会收到；在 capture 阶段抢先，避免与 CM 搜索冲突
-  if (event.key.toLowerCase() === 'p' && !event.shiftKey) {
-    event.preventDefault();
-    event.stopPropagation();
-    openSearch('files');
-  } else if (event.key.toLowerCase() === 'f' && event.shiftKey) {
-    event.preventDefault();
-    event.stopPropagation();
-    openSearch('content');
   }
 }
 </script>
@@ -454,10 +402,10 @@ function handleEditorKeydown(event: KeyboardEvent): void {
           <span class="workspace-editor-close" title="关闭" @click.stop="documentForKey(key) && closeTab(documentForKey(key)!)">×</span>
         </button>
       </div>
-      <button type="button" class="editor-action-btn" :title="t('editor.searchFilesTitle')" @click="openSearch('files')">
+      <button type="button" class="editor-action-btn" :title="t('editor.searchFilesTitle')" @click="emit('openSearch', 'files')">
         <div class="i-mdi-file-find-outline" />
       </button>
-      <button type="button" class="editor-action-btn" :title="t('editor.searchContentTitle')" @click="openSearch('content')">
+      <button type="button" class="editor-action-btn" :title="t('editor.searchContentTitle')" @click="emit('openSearch', 'content')">
         <div class="i-mdi-text-search" />
       </button>
       <button type="button" class="editor-action-btn" :disabled="saveBusy" title="保存当前文件" @click="saveCurrent">
@@ -519,18 +467,10 @@ function handleEditorKeydown(event: KeyboardEvent): void {
         :current-path="activeDocument.relativePath"
         @update:model-value="editorStore.updateContent(props.project.id, activeDocument.relativePath, $event)"
         @save="saveCurrent"
-        @jump-to-file="handleJumpToFile"
+        @jump-to-file="emit('openFile', $event.relativePath, $event.line)"
         @open-url="handleOpenUrl"
       />
     </template>
-    <WorkspaceSearchModal
-      :project="project"
-      :mode="searchMode"
-      :open="searchOpen"
-      @close="closeSearch"
-      @open-file="openSearchResult"
-      @replaced="queueGitLineMarkers(0)"
-    />
   </div>
 </template>
 

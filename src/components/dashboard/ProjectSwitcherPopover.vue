@@ -6,12 +6,13 @@
  * 下钻到子项目由调用方负责：快速管理弹窗用右侧的子级项目切换器，
  * 项目详情页用左侧文件树。这样下拉里不会再铺开整棵项目树。
  */
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Project } from '../../types';
 import type { ProjectGitOverview } from '../../utils/projectGitOverview';
 import { compareProjectsByPinnedThenOrder } from '../../utils/projectTree';
 import { buildProjectSearchEntry, projectSearchEntryMatches } from '../../utils/projectSearch';
+import { formatProjectDisplayName } from '../../utils/projectDisplayName';
 
 const props = withDefaults(defineProps<{
   projects: readonly Project[];
@@ -120,7 +121,8 @@ function handleRowKeydown(event: KeyboardEvent, project: Project): void {
   selectProject(project);
 }
 
-const listRef = ref<HTMLElement | null>(null);
+/***********************当前项目定位*********************/
+const listRef = useTemplateRef<HTMLElement>('listRef');
 
 function performScroll(): boolean {
   const list = listRef.value;
@@ -206,7 +208,7 @@ defineExpose({
         </span>
         <span class="project-switcher-row-main">
           <span class="project-switcher-row-title">
-            <span class="truncate">{{ project.name }}</span>
+            <span class="truncate" :title="project.name">{{ formatProjectDisplayName(project.name) }}</span>
             <span v-if="project.moduleKind" class="project-switcher-kind">
               {{ t(`project.moduleKind.${project.moduleKind}`) }}
             </span>

@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const read = (file: string) => readFileSync(resolve(process.cwd(), file), 'utf8');
-const projectNode = read('src/components/dashboard/ProjectExplorerNode.vue');
 const workspaceExplorer = read('src/components/dashboard/WorkspaceProjectExplorer.vue');
 const gitCommit = read('src/components/git/GitCommitArea.vue');
 const gitFiles = read('src/components/git/GitFileContextMenu.vue');
@@ -19,11 +18,9 @@ function assertLayout(source: string, selector: string, required: string[], labe
   }
 }
 
-assertLayout(projectNode, '.explorer-action-menu {', ['width: max-content;', 'min-width:', 'max-width: min(320px'], 'Explorer More 菜单');
-assertLayout(projectNode, '.explorer-menu-item {', ['display: flex;', 'align-items: center;', 'white-space: nowrap;'], 'Explorer More 菜单项');
-assertLayout(projectNode, '.explorer-menu-item > div {', ['flex: 0 0 auto;'], 'Explorer 菜单图标');
-assertLayout(workspaceExplorer, '.workspace-context-menu {', ['width: max-content;', 'min-width:', 'max-width: min(320px'], 'Explorer 上下文菜单');
-assertLayout(workspaceExplorer, '.context-item {', ['display: flex;', 'align-items: center;', 'white-space: nowrap;'], 'Explorer 上下文菜单项');
+assertLayout(workspaceExplorer, '.workspace-context-menu {', ['width: max-content;', 'min-width:', 'max-width: min(320px'], 'Explorer 共用菜单');
+assertLayout(workspaceExplorer, '.context-item {', ['display: flex;', 'align-items: center;', 'white-space: nowrap;'], 'Explorer 共用菜单项');
+assertLayout(workspaceExplorer, '.context-item > div {', ['flex: 0 0 auto;'], 'Explorer 菜单图标');
 assertLayout(gitCommit, '.git-commit-menu {', ['width: max-content;', 'min-width:', 'max-width: min(320px'], 'Git commit action 菜单');
 assertLayout(gitCommit, '.git-commit-menu button {', ['display: flex;', 'align-items: center;', 'white-space: nowrap;'], 'Git commit action 菜单项');
 assertLayout(gitFiles, '.git-file-context-menu {', ['width: max-content;', 'min-width:', 'max-width: min(320px'], 'Git file context 菜单');

@@ -192,13 +192,15 @@ onMounted(() => {
   }
 });
 
+/***********************提交区与历史分栏*********************/
+// 默认高度容纳一行提交信息。更新后从新高度开始，后续拖拽仍会保存。
 const commitPane = useSplitPane({
-  initial: 180,
-  min: 120,
+  initial: 108,
+  min: 108,
   max: 400,
   direction: 'vertical',
   reverse: true,
-  storageKey: 'git.changes.commitPane',
+  storageKey: 'git.changes.commitPane.v2',
 });
 const historyTopPane = useSplitPane({
   initial: 250,
@@ -454,8 +456,8 @@ function clearFileHistoryFilter() {
 }
 
 const tabs = computed(() => [
-  { value: 'changes' as const, label: t('git.fileStatus') },
-  { value: 'history' as const, label: t('git.commitHistory') },
+  { value: 'changes' as const, label: t('git.fileStatus'), icon: 'i-mdi-file-document-outline' },
+  { value: 'history' as const, label: t('git.commitHistory'), icon: 'i-mdi-history' },
 ]);
 
 // History tab helpers
@@ -532,21 +534,26 @@ async function copyText(value: string, successMessage: string) {
         @open-settings-dialog="showSettingsDialog = true"
         @open-repo-center="showRepoCenter = true"
         @refresh="handleRefresh"
-      />
-
-      <!-- Tab bar -->
-      <div class="git-tabs">
-        <button
-          v-for="tab in tabs"
-          :key="tab.value"
-          type="button"
-          class="git-tab"
-          :class="{ 'is-active': activeTab === tab.value }"
-          @click="activeTab = tab.value"
-        >
-          {{ tab.label }}
-        </button>
-      </div>
+      >
+        <template #tabs>
+          <div class="git-tabs">
+            <button
+              v-for="tab in tabs"
+              :key="tab.value"
+              type="button"
+              class="git-tab"
+              :class="{ 'is-active': activeTab === tab.value }"
+              :title="tab.label"
+              :aria-label="tab.label"
+              :aria-pressed="activeTab === tab.value"
+              @click="activeTab = tab.value"
+            >
+              <span :class="tab.icon" class="git-tab-icon" aria-hidden="true" />
+              <span class="git-tab-label">{{ tab.label }}</span>
+            </button>
+          </div>
+        </template>
+      </GitToolbar>
 
       <!-- ===== CHANGES TAB: SourceTree-style layout ===== -->
       <div v-if="activeTab === 'changes'" class="git-changes-layout flex-1 flex flex-col min-h-0">

@@ -35,6 +35,7 @@ const projectStore = useProjectStore();
 const editorStore = useWorkspaceEditorStore();
 const { resolveEditorPath } = useProjectExternalActions(() => props.project);
 
+/***********************文件分组*********************/
 const statusResult = computed(() => gitStore.getStatus(props.project.id));
 const stagedFiles = computed(() => statusResult.value?.staged || []);
 const unstagedFiles = computed(() => [
@@ -42,10 +43,10 @@ const unstagedFiles = computed(() => [
   ...(statusResult.value?.untracked || []),
 ]);
 const conflictedFiles = computed(() => statusResult.value?.conflicted || []);
-
-const hasChanges = computed(() =>
-  stagedFiles.value.length > 0 || unstagedFiles.value.length > 0 || conflictedFiles.value.length > 0
-);
+const hasStagedFiles = computed(() => stagedFiles.value.length > 0);
+const hasPendingFiles = computed(() => unstagedFiles.value.length > 0 || conflictedFiles.value.length > 0);
+// 任一分组为空时只保留它的计数栏，把空间留给有文件的分组。
+const showStagedSplit = computed(() => hasStagedFiles.value && hasPendingFiles.value);
 
 // Multi-select state
 const selectedFiles = ref<Set<string>>(new Set());
@@ -525,14 +526,18 @@ async function handleBatchDiscard() {
 <template>
   <div class="git-status-panel">
     <!-- No changes -->
-    <div v-if="!hasChanges" class="git-empty">
+    <div v-if="!hasStagedFiles && !hasPendingFiles" class="git-empty">
       <div class="i-mdi-check-circle-outline git-empty-icon" />
       <span>{{ t('git.noChanges') }}</span>
     </div>
 
     <template v-else>
       <!-- Staged area (top) -->
-      <div class="git-scm-section" :style="{ height: stagedRatio + '%' }">
+      <div
+        class="git-scm-section"
+        :class="{ 'has-files': hasStagedFiles }"
+        :style="showStagedSplit ? { flexGrow: stagedRatio } : undefined"
+      >
         <div class="git-scm-section-header is-staged">
           <span class="flex-1 min-w-0 truncate">
             {{ t('git.stagedChanges') }}
@@ -561,10 +566,7 @@ async function handleBatchDiscard() {
             </button>
           </div>
         </div>
-        <div class="git-scm-list">
-          <div v-if="stagedFiles.length === 0" class="git-scm-list-empty">
-            {{ t('git.noChanges') }}
-          </div>
+        <div v-if="hasStagedFiles" class="git-scm-list">
           <div
             v-for="file in stagedFiles"
             :key="'s:' + file.path"
@@ -589,12 +591,17 @@ async function handleBatchDiscard() {
 
       <!-- Staged/Unstaged drag handle -->
       <div
+        v-if="showStagedSplit"
         class="git-split-h"
         @mousedown="emit('staged-split-mousedown', $event)"
       />
 
       <!-- Unstaged area (bottom) -->
-      <div class="git-scm-section" :style="{ height: (100 - stagedRatio) + '%' }">
+      <div
+        class="git-scm-section"
+        :class="{ 'has-files': hasPendingFiles }"
+        :style="showStagedSplit ? { flexGrow: 100 - stagedRatio } : undefined"
+      >
         <!-- Conflicted files at top of unstaged -->
         <template v-if="conflictedFiles.length > 0">
           <div class="git-scm-section-header is-conflict">
@@ -657,10 +664,7 @@ async function handleBatchDiscard() {
             </button>
           </div>
         </div>
-        <div class="git-scm-list">
-          <div v-if="unstagedFiles.length === 0" class="git-scm-list-empty">
-            {{ t('git.noChanges') }}
-          </div>
+        <div v-if="unstagedFiles.length > 0" class="git-scm-list">
           <div
             v-for="file in unstagedFiles"
             :key="'u:' + file.path"

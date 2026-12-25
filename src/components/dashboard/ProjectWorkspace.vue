@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import type { Project } from '../../types';
 import { useProjectStore } from '../../stores/project';
 import { useNavMemoryStore } from '../../stores/navMemory.ts';
 import { useAppShortcuts } from '../../composables/useAppShortcuts.ts';
 import { useI18n } from 'vue-i18n';
 import type { ProjectGitOverview } from '../../utils/projectGitOverview';
+import { formatProjectDisplayName } from '../../utils/projectDisplayName';
 import WorkspaceProjectExplorer from './WorkspaceProjectExplorer.vue';
 import ProjectManagementPanel from './ProjectManagementPanel.vue';
 import ProjectSwitcherPopover from './ProjectSwitcherPopover.vue';
 import SubProjectScanModal from '../SubProjectScanModal.vue';
 
+/***********************项目选择与切换*********************/
 const props = defineProps<{
   rootId: string;
   targetProjectId?: string | null;
@@ -31,7 +33,8 @@ const selectedProjectId = ref<string | null>(null);
 const scanTarget = ref<Project | null>(null);
 const showScanModal = ref(false);
 const switcherVisible = ref(false);
-const switcherPopoverRef = ref<InstanceType<typeof ProjectSwitcherPopover> | null>(null);
+const switcherPopoverRef = useTemplateRef<InstanceType<typeof ProjectSwitcherPopover>>('switcherPopoverRef');
+const managementPanel = useTemplateRef<InstanceType<typeof ProjectManagementPanel>>('managementPanel');
 
 const rootProject = computed(() => projectStore.projects.find(project => project.id === props.rootId) || null);
 const currentNode = rootProject;
@@ -120,12 +123,7 @@ function openHeaderScan(): void {
 }
 
 function handleSwitcherShow(): void {
-  const target = (Array.isArray(switcherPopoverRef.value)
-    ? switcherPopoverRef.value[0]
-    : switcherPopoverRef.value) as InstanceType<typeof ProjectSwitcherPopover> | null;
-  if (typeof target?.scrollToActive === 'function') {
-    target.scrollToActive();
-  }
+  switcherPopoverRef.value?.scrollToActive();
 }
 
 function handleBack(): void {
@@ -167,6 +165,7 @@ onBeforeUnmount(() => {
   }
 });
 
+/***********************完整工作区快捷键*********************/
 useAppShortcuts([
   {
     keys: 'Escape', enabled: () => !!rootProject.value, handler: handleBack,
@@ -179,12 +178,25 @@ useAppShortcuts([
     handler: handleBack,
   },
 ]);
+
+useAppShortcuts([
+  {
+    keys: 'CommandOrControl+P',
+    enabled: () => !!workspaceProject.value,
+    handler: () => managementPanel.value?.openSearch('files'),
+  },
+  {
+    keys: 'CommandOrControl+Shift+F',
+    enabled: () => !!workspaceProject.value,
+    handler: () => managementPanel.value?.openSearch('content'),
+  },
+], { capture: true });
 </script>
 
 <template>
   <div class="project-workspace flex h-full w-full min-w-0 flex-col overflow-hidden">
-    <div class="workspace-header app-section-divider flex shrink-0 items-center gap-2 border-b px-3 py-2">
-      <button type="button" class="toolbar-icon-btn shrink-0" :title="t('dashboard.back')" @click="handleBack">
+    <div class="workspace-header app-section-divider flex shrink-0 items-center border-b">
+      <button type="button" class="workspace-header-action" :title="t('dashboard.back')" @click="handleBack">
         <div class="i-mdi-arrow-left text-base" />
       </button>
       <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none">
@@ -211,11 +223,12 @@ useAppShortcuts([
                 type="button"
                 class="breadcrumb-item workspace-project-switcher shrink-0"
                 :class="{ 'breadcrumb-item-active': breadcrumb.length === 1 }"
-                :title="breadcrumb[0]?.path"
+                :title="breadcrumb[0].name"
+                :aria-label="breadcrumb[0].name"
                 :disabled="!rootProject"
                 @click.stop
               >
-                <span class="truncate">{{ breadcrumb[0]?.name }}</span>
+                <span class="truncate">{{ formatProjectDisplayName(breadcrumb[0].name) }}</span>
                 <span class="i-mdi-chevron-down shrink-0 text-sm" aria-hidden="true" />
               </button>
             </template>
@@ -226,16 +239,18 @@ useAppShortcuts([
               type="button"
               class="breadcrumb-item shrink-0"
               :class="{ 'breadcrumb-item-active': index === breadcrumb.length - 2 }"
+              :title="node.name"
+              :aria-label="node.name"
               @click="selectProject(node)"
             >
-              {{ node.name }}
+              {{ formatProjectDisplayName(node.name) }}
             </button>
           </template>
         </template>
       </div>
       <button
         type="button"
-        class="toolbar-icon-btn shrink-0"
+        class="workspace-header-action"
         :title="t('dashboard.manageSubProjects')"
         :disabled="!selectedProject"
         @click="openHeaderScan"
@@ -247,12 +262,13 @@ useAppShortcuts([
     <div class="flex min-h-0 flex-1 min-w-0 overflow-hidden">
       <WorkspaceProjectExplorer
         :root-id="props.rootId"
+        :target-project-id="props.targetProjectId"
         :selected-project-id="selectedProject?.id || null"
         @select-project="selectProject"
         @edit-project="emit('edit', $event)"
         @scan-project="openScan"
       />
-      <ProjectManagementPanel :project="workspaceProject" />
+      <ProjectManagementPanel ref="managementPanel" :project="workspaceProject" />
     </div>
 
     <SubProjectScanModal
@@ -266,7 +282,25 @@ useAppShortcuts([
 
 <style scoped>
 .workspace-header {
-  box-shadow: inset 0 -1px 0 var(--app-border);
+  padding: var(--app-toolbar-padding-y) var(--app-toolbar-padding-x);
+  gap: var(--app-toolbar-gap);
+}
+
+.workspace-header-action {
+  display: inline-grid;
+  place-items: center;
+  width: var(--app-toolbar-control-size);
+  height: var(--app-toolbar-control-size);
+  flex-shrink: 0;
+  border: 0;
+  border-radius: var(--app-radius-sm);
+  background: var(--app-surface-soft);
+  color: var(--app-text-secondary);
+}
+
+.workspace-header-action:hover:not(:disabled) {
+  background: var(--app-primary-soft);
+  color: var(--app-primary);
 }
 
 .scrollbar-none::-webkit-scrollbar {
