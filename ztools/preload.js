@@ -2544,7 +2544,7 @@ window.services = {
     },
 
     getAppVersion: async () => {
-        return "1.11.1";
+        return "1.11.2";
     },
 
     installUpdate: async (url) => {

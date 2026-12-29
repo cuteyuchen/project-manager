@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.11.2 - 2026-12-29
+
 聚焦 Windows 下 ZTools 插件外部打开修复、800px 窄屏布局适配以及项目列表、提交日历与端口占用的全面性能优化。([#7](https://github.com/cuteyuchen/project-manager/pull/7))
 
 ### 修复
