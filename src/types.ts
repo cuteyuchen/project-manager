@@ -315,6 +315,8 @@ export interface Settings {
   sidebarMenuShortcuts?: string[];
   /** @deprecated 旧版误用于工作区页签的字段，仅用于升级迁移 */
   workspaceTabShortcuts?: string[];
+  gitAutoCheck?: boolean;
+  gitAutoFetch?: boolean;
   // AI commit message generation
   gitAiEnabled?: boolean;
   gitAiPrimaryService?: AiServiceConfig;
@@ -642,6 +644,9 @@ export interface GitFileStatus {
 }
 
 export interface GitStatusResult {
+  /** 插件一次读取工作区和本地跟踪分支，列表无需单独请求详情。 */
+  ahead?: number;
+  behind?: number;
   staged: GitFileStatus[];
   unstaged: GitFileStatus[];
   untracked: GitFileStatus[];

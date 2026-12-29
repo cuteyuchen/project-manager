@@ -682,6 +682,10 @@ export default {
     starPromptMessage: '如果这个项目帮助到你了，请给我一个 Star，这将给我更新下去的动力。',
     // AI commit
     gitAi: 'AI 提交信息生成',
+    gitAutoCheck: '自动检查本地 Git 状态',
+    gitAutoCheckHint: '按需检查可见项目。关闭后仍可手动刷新全部项目或打开 Git 管理。',
+    gitAutoFetch: '后台获取 Git 远程更新',
+    gitAutoFetchHint: '定期连接远程仓库更新跟踪分支。默认关闭，仅使用本地信息。',
     gitAiEnabled: '启用 AI 生成',
     gitAiPrimaryService: 'AI 服务',
     gitAiFallbackMode: '回退模式',

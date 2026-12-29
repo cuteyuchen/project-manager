@@ -683,6 +683,10 @@ export default {
     starPromptMessage: 'If this project helps you, please give it a star — it keeps me motivated to keep updating.',
     // AI commit
     gitAi: 'AI Commit Message',
+    gitAutoCheck: 'Check local Git status automatically',
+    gitAutoCheckHint: 'Check visible projects on demand. You can still refresh all projects manually or open Git management.',
+    gitAutoFetch: 'Fetch remote Git updates in the background',
+    gitAutoFetchHint: 'Periodically contact remotes to update tracking branches. Off by default for local-only checks.',
     gitAiEnabled: 'Enable AI Generation',
     gitAiPrimaryService: 'AI Service',
     gitAiFallbackMode: 'Fallback Mode',

@@ -3,9 +3,11 @@ import { ref } from 'vue';
 import { api } from '../api';
 import type { Project, ProjectHealthSnapshot, ProjectHealthIssue } from '../types';
 import { useNodeStore } from './node';
+import { useGitStore } from './git';
 import { resolveAppDefaultNodePath, resolveProjectNodePath } from '../utils/nodeRuntime';
 
 export const useProjectHealthStore = defineStore('projectHealth', () => {
+  const git = import.meta.env?.VITE_TARGET === 'ztools' ? useGitStore() : null;
   /** 项目健康快照缓存 */
   const snapshots = ref<Record<string, ProjectHealthSnapshot>>({});
   /** 正在刷新的项目 id 集合 */
@@ -69,7 +71,7 @@ export const useProjectHealthStore = defineStore('projectHealth', () => {
       }
 
       // 路径不存在时后续项无意义
-      if (pathExists) {
+      if (pathExists && !git) {
         // 2) Git 检测
         // 必须区分两种结果：git 正常退出并确认不是仓库（not_git，只是提示），
         // 与 git 压根没跑起来（PATH 未就绪、外置盘未挂载、并发创建进程失败）。
@@ -116,7 +118,9 @@ export const useProjectHealthStore = defineStore('projectHealth', () => {
             // 检测失败不阻塞
           }
         }
+      }
 
+      if (pathExists) {
         // 4) 包管理器可用性
         if (project.type === 'node' && project.packageManager) {
           try {
@@ -179,13 +183,24 @@ export const useProjectHealthStore = defineStore('projectHealth', () => {
 
   /** 获取单个项目的健康快照 */
   function get(id: string): ProjectHealthSnapshot | undefined {
-    return snapshots.value[id];
+    const snapshot = snapshots.value[id];
+    if (!git || !snapshot?.pathExists) return snapshot;
+    const overview = git.getOverview(id);
+    const issues = [...snapshot.issues];
+    if (git.repoCheckFailures[id]) {
+      issues.push({ code: 'git_check_failed', level: 'warn', message: 'Git 检测失败' });
+    } else if (overview && !overview.isGitRepo) {
+      issues.push({ code: 'not_git', level: 'warn', message: '未初始化 Git' });
+    } else if (overview && !overview.clean) {
+      issues.push({ code: 'git_dirty', level: 'warn', message: 'Git 有未提交的改动' });
+    }
+    return { ...snapshot, issues, hasGit: !!overview?.isGitRepo, gitDirty: !!overview && !overview.clean };
   }
 
   /** 批量获取快照 */
   function getMany(ids: string[]): ProjectHealthSnapshot[] {
     return ids
-      .map((id) => snapshots.value[id])
+      .map(get)
       .filter((s): s is ProjectHealthSnapshot => !!s);
   }
 

@@ -750,13 +750,18 @@ onMounted(async () => {
     configDirectoryAvailable.value = await canOpenConfigDirectory().catch(() => false);
   }
   await runHistoryStore.load();
-  await nodeStore.loadRuntimes();
+  if (target === 'ztools') void nodeStore.loadRuntimes();
+  else await nodeStore.loadRuntimes();
   loaded.value = true;
   scheduleStarPrompt();
   // 等数据与首屏稳定后再开始轮询目录变化
   startProjectTypeWatch();
   // 后台补齐 Java 构建信息（老数据没有 spring-boot 模块信息），不阻塞首屏
-  void projectStore.refreshJavaBuildInfo();
+  if (target === 'ztools') {
+    window.setTimeout(() => void projectStore.refreshJavaBuildInfo(), 500);
+  } else {
+    void projectStore.refreshJavaBuildInfo();
+  }
   if (nativeExitRequestedBeforeLoad) {
     nativeExitRequestedBeforeLoad = false;
     void exitApp();

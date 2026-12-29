@@ -31,7 +31,7 @@ import {
     DEFAULT_REFRESH_PROJECTS_SHORTCUT,
 } from '../utils/shortcut.ts';
 import { collectProjectTags, projectMatchesSelectedTags } from '../utils/projectTags';
-import { summarizeGitStatus, type ProjectGitOverview } from '../utils/projectGitOverview';
+import type { ProjectGitOverview } from '../utils/projectGitOverview';
 import {
     createGitAutoFetchScheduler,
     DEFAULT_AUTO_FETCH_INTERVAL_MS,
@@ -58,6 +58,9 @@ const projectStore = useProjectStore();
 const gitStore = useGitStore();
 const usageStore = useUsageStore();
 const settingsStore = useSettingsStore();
+const isZTools = import.meta.env.VITE_TARGET === 'ztools';
+const autoCheck = computed(() => !isZTools || settingsStore.settings.gitAutoCheck !== false);
+const dashboardActive = ref(true);
 const showModal = ref(false);
 const editingProject = ref<Project | null>(null);
 const refreshing = ref(false);
@@ -180,6 +183,24 @@ function editFromWorkspace(project: Project) {
 const projectListContainer = useTemplateRef<HTMLElement>('projectListContainer');
 const projectListScrollTop = ref(0);
 const projectListViewportHeight = ref(0);
+// 默认排序依赖完整列表进行拖拽。先画首屏，后续帧再挂载屏幕外的项目。
+const initialRows = ref(isZTools ? 14 : Infinity);
+let mountFrame = 0;
+watch(() => isZTools && projectStore.projects.length > 0, ready => {
+    if (!ready || mountFrame || initialRows.value === Infinity) return;
+    mountFrame = requestAnimationFrame(() => {
+        const appendRows = () => {
+            if (initialRows.value >= draggableList.value.length) {
+                initialRows.value = Infinity;
+                mountFrame = 0;
+                return;
+            }
+            initialRows.value += 16;
+            mountFrame = requestAnimationFrame(appendRows);
+        };
+        mountFrame = requestAnimationFrame(appendRows);
+    });
+}, { immediate: true });
 const projectItemHeights = ref<Record<string, number>>({});
 const projectItemElements = new Map<string, HTMLElement>();
 
@@ -278,6 +299,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+    cancelAnimationFrame(mountFrame);
     projectListResizeObserver?.disconnect();
     projectItemResizeObserver?.disconnect();
     projectItemElements.clear();
@@ -579,11 +601,7 @@ const healthLevelById = computed<Record<string, 'healthy' | 'warn' | 'error' | '
 const gitOverviewById = computed<Record<string, ProjectGitOverview | undefined>>(() => {
     const result: Record<string, ProjectGitOverview | undefined> = {};
     for (const project of projectStore.projects) {
-        const overview = summarizeGitStatus(
-            gitStore.getStatus(project.id),
-            gitStore.isGitRepo[project.id],
-            gitStore.getSummary(project.id),
-        );
+        const overview = gitStore.getOverview(project.id);
         // 非 Git 项目不向一级行传递 overview，避免渲染成「No Git」伪入口。
         if (overview?.isGitRepo) result[project.id] = overview;
     }
@@ -633,6 +651,9 @@ const { draggableList, dragState, onDragMouseDown } = useListDragSort<Project>({
     onCommit: (ordered) => projectStore.applyManualOrder(ordered),
 });
 
+const mountedRoots = computed(() => initialRows.value >= draggableList.value.length || dragState.value.dragging
+    ? draggableList.value : draggableList.value.slice(0, initialRows.value));
+
 const projectListMetrics = computed(() => {
     let offset = 0;
 
@@ -672,7 +693,7 @@ const visibleProjectMetrics = computed(() => {
  * 这样 Git 状态加载跟随真实可见项，不会因项目总数增长而一次性请求全部仓库。
  */
 const renderedRootProjects = computed(() =>
-    isDraggable.value
+    isDraggable.value && !isZTools
         ? filteredProjects.value
         : visibleProjectMetrics.value.map(metric => metric.project),
 );
@@ -683,16 +704,39 @@ const renderedProjectIds = computed(() => {
 });
 const renderedProjectIdList = computed(() => [...renderedProjectIds.value]);
 
-async function refreshRenderedGitStatuses(force = false): Promise<void> {
-    const projectsById = new Map(projectStore.projects.map(project => [project.id, project]));
-    await Promise.all(renderedProjectIdList.value.map(async id => {
-        const project = projectsById.get(id);
-        if (project) await gitStore.ensureSummaryAndStatus(project.id, project.path, { force });
-    }));
+// 过滤 Git 改动时必须检查整棵树，否则未展开的项目永远不会命中。
+const gitTargets = computed(() => {
+    if (isZTools && activeQuickFilter.value === 'dirty') return projectStore.projects;
+    const ids = renderedProjectIds.value;
+    return projectStore.projects.filter(project => ids.has(project.id));
+});
+
+async function refreshRenderedGitStatuses(force = false, cancelled = () => false): Promise<void> {
+    if (!isZTools) {
+        await Promise.all(gitTargets.value.map(p => gitStore.ensureSummaryAndStatus(p.id, p.path, { force })));
+        return;
+    }
+    const targets = (force ? projectStore.projects : gitTargets.value).values();
+    async function nextProject() {
+        while (!cancelled()) {
+            const next = targets.next();
+            if (next.done) return;
+            const { id, path } = next.value;
+            await gitStore.ensureListOverview(id, path, force);
+        }
+    }
+    await Promise.all(Array.from({ length: 4 }, nextProject));
 }
 
-watch(renderedProjectIdList, () => {
-    void refreshRenderedGitStatuses();
+watch(() => {
+    if (isZTools && (initialRows.value !== Infinity || !autoCheck.value || !dashboardActive.value || drilledRootId.value || refreshing.value)) return null;
+    return gitTargets.value.map(p => [p.id, p.path]);
+}, (targets, _, onCleanup) => {
+    if (!targets) return;
+    if (!isZTools) { void refreshRenderedGitStatuses(); return; }
+    let cancelled = false;
+    const timer = setTimeout(() => void refreshRenderedGitStatuses(false, () => cancelled), 160);
+    onCleanup(() => { cancelled = true; clearTimeout(timer); });
 }, { immediate: true });
 
 /***********************后台检查远程更新*********************/
@@ -717,7 +761,7 @@ function resolveAutoFetchTarget(): GitAutoFetchTarget | null {
 
 const gitAutoFetchScheduler = createGitAutoFetchScheduler({
     intervalMs: DEFAULT_AUTO_FETCH_INTERVAL_MS,
-    isVisible: () => !document.hidden,
+    isVisible: () => !document.hidden && (!isZTools || (autoCheck.value && !!settingsStore.settings.gitAutoFetch)),
     resolveTarget: resolveAutoFetchTarget,
     onTick: target => gitStore.autoFetch(target.projectId, target.path),
 });
@@ -740,10 +784,12 @@ onMounted(() => {
 // Dashboard 在 KeepAlive 里：切到设置/节点等页面只是失活，不会被卸载。
 // 只有真正显示时才跑定时检查，避免在别的页面后台白白拉网络。
 onActivated(() => {
+    dashboardActive.value = true;
     gitAutoFetchScheduler.start();
 });
 
 onDeactivated(() => {
+    dashboardActive.value = false;
     gitAutoFetchScheduler.stop();
 });
 
@@ -1017,7 +1063,7 @@ useAppShortcuts([
               <!-- Draggable list：root 仍是拖拽单位，展开后的整组随 root 一起移动。 -->
               <div v-if="isDraggable && draggableList.length > 0" class="draggable-list app-content-container space-y-2">
                   <div
-                     v-for="project in draggableList"
+                     v-for="project in mountedRoots"
                      :key="project.id"
                      :data-project-id="project.id"
                      class="draggable-item"

@@ -29,7 +29,7 @@ import type {
   GitResetMode,
   GitPullStrategy,
 } from '../types';
-import { summarizeGitStatus } from '../utils/projectGitOverview.ts';
+import { summarizeGitStatus, type ProjectGitOverview } from '../utils/projectGitOverview.ts';
 import { notifyProjectFilesChanged } from '../utils/projectFilesChanged.ts';
 
 const REPO_CHECK_MAX_AGE = 60_000;
@@ -153,6 +153,11 @@ export const useGitStore = defineStore('git', () => {
   // In-flight request dedupe
   const repoCheckTasks = new Map<string, Promise<boolean>>();
   const summaryStatusTasks = new Map<string, Promise<void>>();
+  const listOverviews = ref<Record<string, { path: string; updated: number; value: ProjectGitOverview }>>({});
+  const listTasks = new Map<string, { path: string; task: Promise<void> }>();
+  const repoPaths = new Map<string, string>();
+  const statusRequests = new Map<string, symbol>();
+  const summaryRequests = new Map<string, symbol>();
   const historyTasks = new Map<string, Promise<void>>();
   const fileHistoryTasks = new Map<string, Promise<void>>();
   let loadingCount = 0;
@@ -376,6 +381,21 @@ export const useGitStore = defineStore('git', () => {
   ): Promise<boolean> {
     const force = options.force ?? false;
     const maxAgeMs = options.maxAgeMs ?? REPO_CHECK_MAX_AGE;
+    if (repoPaths.get(projectId) !== path) {
+      repoPaths.set(projectId, path);
+      repoCheckTasks.delete(projectId);
+      listTasks.delete(projectId);
+      statusRequests.delete(projectId);
+      summaryRequests.delete(projectId);
+      summaryStatusTasks.delete(projectId);
+      clearRepoRetry(projectId);
+      delete listOverviews.value[projectId];
+      delete isGitRepo.value[projectId];
+      delete repoCheckedAt.value[projectId];
+      delete summaryStatusLoadedAt.value[projectId];
+      delete status.value[projectId];
+      delete summary.value[projectId];
+    }
 
     if (!force && coldStorage.value) {
       return isGitRepo.value[projectId] || false;
@@ -393,6 +413,13 @@ export const useGitStore = defineStore('git', () => {
     const task = (async () => {
       try {
         const result = await gitCheckLimited(path);
+        if (repoPaths.get(projectId) !== path) return false;
+        if (!result) {
+          delete listOverviews.value[projectId];
+          delete summaryStatusLoadedAt.value[projectId];
+          delete status.value[projectId];
+          delete summary.value[projectId];
+        }
         isGitRepo.value[projectId] = result;
         repoCheckedAt.value[projectId] = Date.now();
         if (repoCheckFailures.value[projectId]) {
@@ -402,6 +429,7 @@ export const useGitStore = defineStore('git', () => {
         return result;
       } catch (e) {
         // 失败不等于「不是仓库」：保留上一次的结论，标记为未确认并安排重试
+        if (repoPaths.get(projectId) !== path) return false;
         console.error('Failed to check git repo:', e);
         repoCheckFailures.value[projectId] = true;
         scheduleRepoRetry(projectId, path);
@@ -420,6 +448,35 @@ export const useGitStore = defineStore('git', () => {
     }
   }
 
+  // The dashboard keeps counts only. Opening Git still loads the actual file list.
+  function getOverview(id: string): ProjectGitOverview | undefined {
+    return listOverviews.value[id]?.value ?? summarizeGitStatus(status.value[id], isGitRepo.value[id], summary.value[id]);
+  }
+
+  async function ensureListOverview(id: string, path: string, force = false): Promise<void> {
+    const cached = listOverviews.value[id];
+    if (!force && cached?.path === path && Date.now() - cached.updated < SUMMARY_STATUS_MAX_AGE) return;
+    if (!force && repoPaths.get(id) === path && status.value[id] && isFresh(summaryStatusLoadedAt.value, id, SUMMARY_STATUS_MAX_AGE)) return;
+    const pending = listTasks.get(id);
+    if (pending?.path === path && !force) return pending.task;
+    const probe = checkGitRepo(id, path, { force });
+    const task = probe.then(async isRepo => {
+      if (!isRepo || listTasks.get(id)?.task !== task) return;
+      const files = await api.gitStatus(path);
+      if (listTasks.get(id)?.task !== task || repoPaths.get(id) !== path) return;
+      const value = summarizeGitStatus(files, true);
+      if (value) listOverviews.value[id] = { path, value, updated: Date.now() };
+    }).catch(error => {
+      if (listTasks.get(id)?.task !== task) return;
+      repoCheckFailures.value[id] = true;
+      console.warn('Failed to load Git overview:', error);
+    });
+    listTasks.set(id, { path, task });
+    try { await task; } finally {
+      if (listTasks.get(id)?.task === task) listTasks.delete(id);
+    }
+  }
+
   async function initRepo(projectId: string, path: string): Promise<void> {
     await api.gitInit(path);
     isGitRepo.value[projectId] = true;
@@ -432,16 +489,25 @@ export const useGitStore = defineStore('git', () => {
   }
 
   async function refreshSummary(projectId: string, path: string): Promise<void> {
+    const request = Symbol();
+    summaryRequests.set(projectId, request);
     try {
-      summary.value[projectId] = await api.gitSummary(path);
+      const result = await api.gitSummary(path);
+      if (summaryRequests.get(projectId) === request) summary.value[projectId] = result;
     } catch (e) {
       console.error('Failed to get git summary:', e);
     }
   }
 
   async function refreshStatus(projectId: string, path: string): Promise<void> {
+    const request = Symbol();
+    statusRequests.set(projectId, request);
     try {
-      status.value[projectId] = await api.gitStatus(path);
+      const files = await api.gitStatus(path);
+      if (statusRequests.get(projectId) !== request) return;
+      listTasks.delete(projectId);
+      delete listOverviews.value[projectId];
+      status.value[projectId] = files;
       statusLoadedAt(projectId);
       // 选中的文件已不在 status 里就清掉该项目的 diff。
       // 比对的是**该项目自己**那一桶——原先用全局单值比对，会出现
@@ -1309,6 +1375,14 @@ export const useGitStore = defineStore('git', () => {
       }
     };
 
+    prune(listOverviews.value);
+    for (const id of repoPaths.keys()) {
+      if (alive.has(id)) continue;
+      repoPaths.delete(id);
+      listTasks.delete(id);
+      statusRequests.delete(id);
+      summaryRequests.delete(id);
+    }
     prune(isGitRepo.value);
     prune(summary.value);
     prune(status.value);
@@ -1369,6 +1443,7 @@ export const useGitStore = defineStore('git', () => {
     coldStorage,
 
     // Getters
+    getOverview,
     getSummary,
     getStatus,
     getFileHistory,
@@ -1383,6 +1458,7 @@ export const useGitStore = defineStore('git', () => {
     isGitCapabilityKnown,
 
     // Refresh
+    ensureListOverview,
     checkGitRepo,
     initRepo,
     refreshSummary,

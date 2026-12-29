@@ -1478,6 +1478,81 @@ async function getPluginSystemNodeState() {
     };
 }
 
+// Bound background I/O across the dashboard, health checks and workspace.
+const gitReadQueue = [];
+let activeGitReads = 0;
+function readGit(cwd, args) {
+    return new Promise((resolve, reject) => {
+        const start = () => {
+            activeGitReads++;
+            const done = (error, stdout) => {
+                activeGitReads--;
+                gitReadQueue.shift()?.();
+                if (error) reject(error);
+                else resolve(stdout);
+            };
+            try {
+                execFile('git', args, {
+                    cwd, windowsHide: true, timeout: 10000, maxBuffer: 16 * 1024 * 1024,
+                    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
+                }, done);
+            } catch (error) {
+                done(error);
+            }
+        };
+        if (activeGitReads < 4) start();
+        else gitReadQueue.push(start);
+    });
+}
+
+// Porcelain v2 -z keeps path bytes unquoted. A rename consumes a second NUL record.
+const gitFileKinds = { M: 'modified', A: 'added', D: 'deleted', R: 'renamed', C: 'copied', T: 'modified' };
+function parseGitSnapshot(output) {
+    const files = { staged: [], unstaged: [], untracked: [], conflicted: [], ahead: 0, behind: 0 };
+    const snapshot = { files, head: '', upstream: null };
+    const records = output.split('\0');
+    for (let i = 0; i < records.length; i++) {
+        const row = records[i];
+        if (!row) continue;
+        if (row[0] === '#') {
+            if (row.startsWith('# branch.head ')) snapshot.head = row.slice(14);
+            if (row.startsWith('# branch.upstream ')) snapshot.upstream = row.slice(18);
+            const ab = /^# branch\.ab \+(\d+) -(\d+)$/.exec(row);
+            if (ab) { files.ahead = Number(ab[1]); files.behind = Number(ab[2]); }
+            continue;
+        }
+        if (row[0] === '?') {
+            files.untracked.push({ path: row.slice(2), status: 'untracked', staged: false });
+            continue;
+        }
+        const fields = { '1': 8, '2': 9, u: 10 }[row[0]];
+        if (!fields) continue;
+        let pos = 0;
+        for (let n = 0; n < fields; n++) pos = row.indexOf(' ', pos) + 1;
+        const file = { path: row.slice(pos), old_path: row[0] === '2' ? records[++i] : undefined };
+        if (row[0] === 'u') {
+            files.conflicted.push({ ...file, status: 'conflicted', staged: false });
+            continue;
+        }
+        if (row[2] !== '.') files.staged.push({ ...file, status: gitFileKinds[row[2]] || 'modified', staged: true });
+        if (row[3] !== '.') files.unstaged.push({ ...file, status: gitFileKinds[row[3]] || 'modified', staged: false });
+    }
+    return snapshot;
+}
+
+// Coalesce the summary/status pair in one turn only. A later write followed by
+// a refresh must never join a status process started before that write.
+const gitSnapshots = new Map();
+function readGitSnapshot(projectPath) {
+    const key = path.resolve(projectPath);
+    if (!gitSnapshots.has(key)) {
+        const pending = readGit(projectPath, ['status', '--porcelain=v2', '--branch', '-z', '-uall']).then(parseGitSnapshot);
+        gitSnapshots.set(key, pending);
+        Promise.resolve().then(() => gitSnapshots.delete(key));
+    }
+    return gitSnapshots.get(key);
+}
+
 window.services = {
     managedNodeRuntimeSupported: async () => false,
     listInstalledNodeRuntimes: async () => [],
@@ -2246,7 +2321,7 @@ window.services = {
             });
 
             try {
-                execSync('where powershell', { stdio: 'ignore' });
+                await runCmd('where powershell');
                 terminals.push({
                     id: 'powershell',
                     name: 'PowerShell'
@@ -2254,7 +2329,7 @@ window.services = {
             } catch (e) {}
 
             try {
-                execSync('where pwsh', { stdio: 'ignore' });
+                await runCmd('where pwsh');
                 terminals.push({
                     id: 'pwsh',
                     name: 'PowerShell 7 (pwsh)'
@@ -2647,20 +2722,12 @@ $result | ConvertTo-Json -Compress`;
     // ─── Git ─────────────────────────────────────────────────────────────────
 
     gitCheck: async (projectPath) => {
-        try {
-            const result = execFileSync('git', ['rev-parse', '--show-toplevel'], {
-                cwd: projectPath,
-                stdio: ['pipe', 'pipe', 'pipe'],
-                windowsHide: true,
-            });
-            const requestedPath = fs.realpathSync(projectPath);
-            const repoRootPath = fs.realpathSync(result.toString().trim());
-            return process.platform === 'win32'
-                ? requestedPath.toLowerCase() === repoRootPath.toLowerCase()
-                : requestedPath === repoRootPath;
-        } catch (e) {
-            return false;
-        }
+        // Only roots qualify. Worktrees and submodules have a .git file instead of a directory.
+        if (!fs.existsSync(path.join(projectPath, '.git'))) return false;
+        const result = await readGit(projectPath, ['rev-parse', '--show-toplevel']);
+        const requested = fs.realpathSync(projectPath);
+        const root = fs.realpathSync(result.trim());
+        return process.platform === 'win32' ? requested.toLowerCase() === root.toLowerCase() : requested === root;
     },
 
     gitInit: async (projectPath) => {
@@ -2668,59 +2735,13 @@ $result | ConvertTo-Json -Compress`;
     },
 
     gitSummary: async (projectPath) => {
-        const runGit = (args) => execFileSync('git', args, { cwd: projectPath, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }).toString().trim();
-        const runGitSafe = (args, fallback = '') => {
-            try { return runGit(args); } catch { return fallback; }
-        };
-
-        const branchRaw = runGitSafe(['branch', '--show-current']);
-        const isDetached = branchRaw === '';
-        const branch = isDetached
-            ? (runGitSafe(['rev-parse', '--short', 'HEAD']) || 'HEAD')
-            : branchRaw;
-
-        let ahead = 0, behind = 0, hasRemote = false, remoteName = null, upstream = null;
-
-        if (!isDetached) {
-            const remote = runGitSafe(['config', `branch.${branchRaw}.remote`]);
-            if (remote) {
-                hasRemote = true;
-                remoteName = remote;
-                const upRef = runGitSafe(['rev-parse', '--abbrev-ref', `${branchRaw}@{upstream}`]);
-                if (upRef) upstream = upRef;
-                const track = runGitSafe(['rev-list', '--left-right', '--count', `${branchRaw}@{upstream}...HEAD`]);
-                if (track) {
-                    const parts = track.split(/\s+/);
-                    if (parts.length === 2) {
-                        behind = parseInt(parts[0]) || 0;
-                        ahead = parseInt(parts[1]) || 0;
-                    }
-                }
-            }
-        }
-
-        // 状态计数与冲突
-        let stagedCount = 0, unstagedCount = 0, untrackedCount = 0, conflictedCount = 0;
-        try {
-            const porcelain = execSync('git status --porcelain=v1 -uall', {
-                cwd: projectPath, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, maxBuffer: 10 * 1024 * 1024
-            }).toString();
-            for (const line of porcelain.split('\n')) {
-                if (line.length < 3) continue;
-                const x = line[0], y = line[1];
-                if ((x === 'U' || y === 'U') || (x === 'A' && y === 'A') || (x === 'D' && y === 'D')) {
-                    conflictedCount++;
-                    continue;
-                }
-                if (x === '?' && y === '?') { untrackedCount++; continue; }
-                if (x !== ' ' && x !== '?') stagedCount++;
-                if (y !== ' ' && y !== '?') unstagedCount++;
-            }
-        } catch (_) {}
-
-        // 进行中操作
+        const { files, head, upstream } = await readGitSnapshot(projectPath);
+        const isDetached = head === '(detached)';
+        const branch = isDetached ? (await readGit(projectPath, ['rev-parse', '--short', 'HEAD'])).trim() : head;
+        const remoteName = isDetached ? null : await readGit(projectPath, ['config', '--get', `branch.${branch}.remote`])
+            .then(value => value.trim(), error => { if (error.code === 1) return null; throw error; });
         let operationState = null;
-        const gitDir = runGitSafe(['rev-parse', '--git-dir']);
+        const gitDir = (await readGit(projectPath, ['rev-parse', '--git-dir'])).trim();
         if (gitDir) {
             const base = path.isAbsolute(gitDir) ? gitDir : path.join(projectPath, gitDir);
             if (fs.existsSync(path.join(base, 'MERGE_HEAD'))) operationState = 'merge';
@@ -2736,71 +2757,21 @@ $result | ConvertTo-Json -Compress`;
         return {
             branch,
             is_detached: isDetached,
-            ahead,
-            behind,
-            has_remote: hasRemote,
+            ahead: files.ahead,
+            behind: files.behind,
+            has_remote: !!remoteName,
             remote_name: remoteName,
             upstream,
-            has_conflicts: conflictedCount > 0,
-            conflicted_count: conflictedCount,
-            staged_count: stagedCount,
-            unstaged_count: unstagedCount,
-            untracked_count: untrackedCount,
+            has_conflicts: files.conflicted.length > 0,
+            conflicted_count: files.conflicted.length,
+            staged_count: files.staged.length,
+            unstaged_count: files.unstaged.length,
+            untracked_count: files.untracked.length,
             operation_state: operationState,
         };
     },
 
-    gitStatus: async (projectPath) => {
-        let output;
-        try {
-            output = execSync('git status --porcelain=v1 -uall', {
-                cwd: projectPath, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, maxBuffer: 10 * 1024 * 1024
-            }).toString();
-        } catch (e) {
-            output = e.stdout ? e.stdout.toString() : '';
-        }
-
-        const staged = [], unstaged = [], untracked = [], conflicted = [];
-
-        for (const line of output.split('\n')) {
-            if (line.length < 3) continue;
-            const x = line[0], y = line[1];
-            const filePath = line.substring(3);
-
-            let actualPath = filePath, oldPath = null;
-            if (filePath.includes(' -> ')) {
-                const parts = filePath.split(' -> ');
-                oldPath = parts[0];
-                actualPath = parts[1];
-            }
-
-            // Conflicts
-            if ((x === 'U' || y === 'U') || (x === 'A' && y === 'A') || (x === 'D' && y === 'D')) {
-                conflicted.push({ path: actualPath, status: 'conflicted', staged: false, old_path: oldPath });
-                continue;
-            }
-
-            // Untracked
-            if (x === '?' && y === '?') {
-                untracked.push({ path: actualPath, status: 'untracked', staged: false, old_path: null });
-                continue;
-            }
-
-            // Staged
-            if (x !== ' ' && x !== '?') {
-                const statusMap = { M: 'modified', A: 'added', D: 'deleted', R: 'renamed', C: 'copied' };
-                staged.push({ path: actualPath, status: statusMap[x] || 'modified', staged: true, old_path: oldPath });
-            }
-
-            // Unstaged
-            if (y !== ' ' && y !== '?') {
-                const statusMap = { M: 'modified', D: 'deleted' };
-                unstaged.push({ path: actualPath, status: statusMap[y] || 'modified', staged: false, old_path: oldPath });
-            }
-        }
-
-        return { staged, unstaged, untracked, conflicted };
-    },
+    gitStatus: async (projectPath) => (await readGitSnapshot(projectPath)).files,
 
     gitStage: async (projectPath, files) => {
         return execFileSync('git', ['add', '--'].concat(files), { cwd: projectPath, windowsHide: true }).toString();
