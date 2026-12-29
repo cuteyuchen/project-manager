@@ -186,6 +186,15 @@ function handleTogglePin() {
     }
 }
 
+async function handleCopyPath() {
+    try {
+        await navigator.clipboard.writeText(props.project.path);
+        ElMessage.success(t('dashboard.pathCopied'));
+    } catch (error) {
+        ElMessage.error(`${t('common.error')}: ${String(error)}`);
+    }
+}
+
 function handleDelete() {
     const hasChildren = childCount.value > 0;
     const projectIds = [props.project.id, ...store.collectDescendantIds(props.project.id)];
@@ -268,7 +277,15 @@ function handleDelete() {
                         {{ displayName || project.name }}
                     </h3>
                     <span v-if="moduleKindLabel" class="project-kind-chip shrink-0">{{ moduleKindLabel }}</span>
-                    <span class="project-row-path">{{ project.path }}</span>
+                    <button
+                        type="button"
+                        class="project-row-path"
+                        :title="t('dashboard.copyProjectPath')"
+                        @click.stop="handleCopyPath"
+                    >
+                        <span class="project-row-path-text">{{ project.path }}</span>
+                        <div class="i-mdi-content-copy project-row-path-copy" aria-hidden="true" />
+                    </button>
                     <div
                         v-if="isRunning && !treeMode"
                         class="project-running-dot shrink-0"
@@ -600,14 +617,43 @@ function handleDelete() {
 }
 
 .project-row-path {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   font-size: var(--app-font-meta);
   line-height: var(--app-line-height-caption);
   color: var(--app-text-muted);
+}
+
+.project-row-path-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-row-path-copy {
+  flex-shrink: 0;
+  font-size: 12px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.project-row-path:hover {
+  color: var(--app-primary);
+}
+
+.project-row-path:hover .project-row-path-copy,
+.project-row-path:focus-visible .project-row-path-copy {
+  opacity: 1;
 }
 
 .project-row-meta {
