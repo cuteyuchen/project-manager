@@ -1705,6 +1705,36 @@ function readGitSnapshot(projectPath) {
     return gitSnapshots.get(key);
 }
 
+// Own-commit identity is stable within a session; cache per project so month
+// switches only spawn one git log per repository.
+const ownGitIdentityCache = new Map();
+
+async function readOwnGitConfigValue(cwd, args) {
+    try {
+        const value = await readGit(cwd, args);
+        return String(value || '').trim();
+    } catch (_) {
+        return '';
+    }
+}
+
+function readOwnGitIdentity(projectPath) {
+    let pending = ownGitIdentityCache.get(projectPath);
+    if (!pending) {
+        pending = (async () => {
+            const readKey = async (key) => {
+                const local = await readOwnGitConfigValue(projectPath, ['config', '--get', key]);
+                if (local) return local;
+                return readOwnGitConfigValue(projectPath, ['config', '--global', '--get', key]);
+            };
+            const [name, email] = await Promise.all([readKey('user.name'), readKey('user.email')]);
+            return { name: name || undefined, email: email || undefined };
+        })().catch(() => ({ name: undefined, email: undefined }));
+        ownGitIdentityCache.set(projectPath, pending);
+    }
+    return pending;
+}
+
 window.services = {
     managedNodeRuntimeSupported: async () => false,
     listInstalledNodeRuntimes: async () => [],
@@ -2706,75 +2736,107 @@ window.services = {
     listUsedPorts: async () => {
         return new Promise((resolve, reject) => {
             if (process.platform === 'win32') {
-                // Windows: Use PowerShell Get-NetTCPConnection + Get-NetUDPEndpoint
-                const script = `
-[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$ports = @()
-$ports += Get-NetTCPConnection -ErrorAction SilentlyContinue | ForEach-Object {
-  [pscustomobject]@{
-    Protocol = 'TCP'
-    LocalAddress = if ($_.LocalAddress) { $_.LocalAddress.ToString() } else { '' }
-    LocalPort = $_.LocalPort
-    RemoteAddress = if ($_.RemoteAddress) { $_.RemoteAddress.ToString() } else { '' }
-    RemotePort = $_.RemotePort
-    State = if ($_.State) { $_.State.ToString() } else { 'UNKNOWN' }
-    OwningProcess = $_.OwningProcess
-  }
-}
-$ports += Get-NetUDPEndpoint -ErrorAction SilentlyContinue | ForEach-Object {
-  [pscustomobject]@{
-    Protocol = 'UDP'
-    LocalAddress = if ($_.LocalAddress) { $_.LocalAddress.ToString() } else { '' }
-    LocalPort = $_.LocalPort
-    RemoteAddress = ''
-    RemotePort = $null
-    State = 'LISTEN'
-    OwningProcess = $_.OwningProcess
-  }
-}
-$processIds = @{}
-$ports | ForEach-Object { $processIds[[int]$_.OwningProcess] = $true }
-$procs = @{}
-if ($processIds.Count -gt 0) {
-  Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-    $processIds.ContainsKey([int]$_.ProcessId)
-  } | ForEach-Object {
-    $procs[$_.ProcessId] = @{ Name = $_.Name; Path = $_.ExecutablePath; Cmd = $_.CommandLine }
-  }
-}
-$result = $ports | ForEach-Object {
-  $p = $procs[$_.OwningProcess]
-  [pscustomobject]@{
-    protocol = $_.Protocol
-    local_address = $_.LocalAddress
-    local_port = $_.LocalPort
-    remote_address = if ($_.RemoteAddress -and $_.RemoteAddress -ne '') { $_.RemoteAddress } else { $null }
-    remote_port = $_.RemotePort
-    state = $_.State.ToUpper()
-    pid = $_.OwningProcess
-    process_name = if ($p) { $p.Name } else { $null }
-    executable_path = if ($p) { $p.Path } else { $null }
-    command_line = if ($p) { $p.Cmd } else { $null }
-  }
-} | Sort-Object local_port, protocol, pid
-$result | ConvertTo-Json -Compress`;
-
+                // Windows: netstat 拿端口（约 100ms），进程信息用一次 PowerShell CIM 查询补齐，两者并行
+                const runNetstat = new Promise((resolveNetstat) => {
+                    execFile('netstat.exe', ['-ano'], {
+                        maxBuffer: 50 * 1024 * 1024,
+                        windowsHide: true,
+                        encoding: 'utf8',
+                    }, (error, stdout) => {
+                        resolveNetstat(error && !stdout ? '' : (stdout || ''));
+                    });
+                });
                 const powershellPath = path.join(
                     process.env.SystemRoot || 'C:\\Windows',
                     'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe',
                 );
                 const powershellCommand = fs.existsSync(powershellPath) ? powershellPath : 'powershell.exe';
-                execFile(powershellCommand, ['-NoProfile', '-NonInteractive', '-Command', script], {
-                    maxBuffer: 50 * 1024 * 1024,
-                    windowsHide: true,
-                    encoding: 'utf8',
-                }, (error, stdout) => {
-                    if (error) return reject(error);
+                const processScript = `
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue -Property ProcessId, Name, ExecutablePath, CommandLine |
+  Select-Object ProcessId, Name, ExecutablePath, CommandLine |
+  ConvertTo-Json -Compress`;
+                const runProcesses = new Promise((resolveProcesses) => {
+                    execFile(powershellCommand, ['-NoProfile', '-NonInteractive', '-Command', processScript], {
+                        maxBuffer: 50 * 1024 * 1024,
+                        windowsHide: true,
+                        encoding: 'utf8',
+                    }, (error, stdout) => {
+                        if (error || !stdout) return resolveProcesses(new Map());
+                        try {
+                            const trimmed = stdout.trim();
+                            if (!trimmed || trimmed === 'null') return resolveProcesses(new Map());
+                            const parsed = JSON.parse(trimmed);
+                            const list = Array.isArray(parsed) ? parsed : [parsed];
+                            const map = new Map();
+                            for (const proc of list) {
+                                if (!proc || proc.ProcessId === undefined || proc.ProcessId === null) continue;
+                                map.set(Number(proc.ProcessId), proc);
+                            }
+                            resolveProcesses(map);
+                        } catch (_) {
+                            resolveProcesses(new Map());
+                        }
+                    });
+                });
+
+                Promise.all([runNetstat, runProcesses]).then(([netstatOutput, processMap]) => {
                     try {
-                        const trimmed = (stdout || '').trim();
-                        if (!trimmed || trimmed === 'null') return resolve([]);
-                        const parsed = JSON.parse(trimmed);
-                        resolve(Array.isArray(parsed) ? parsed : [parsed]);
+                        const parseEndpointToken = (token) => {
+                            const match = /^\[?(.*?)\]?:(\d+|\*)$/.exec(token || '');
+                            if (!match) return { address: '', port: null };
+                            return {
+                                address: match[1] === '*' ? '' : match[1],
+                                port: match[2] === '*' ? null : Number(match[2]),
+                            };
+                        };
+                        const entries = [];
+                        const seen = new Set();
+                        for (const rawLine of netstatOutput.split(/\r?\n/)) {
+                            const line = rawLine.trim();
+                            if (!line) continue;
+                            const parts = line.split(/\s+/);
+                            const protocol = parts[0];
+                            if (protocol !== 'TCP' && protocol !== 'UDP') continue;
+                            let localToken, remoteToken, state, pidToken;
+                            if (protocol === 'TCP') {
+                                if (parts.length < 5) continue;
+                                [, localToken, remoteToken, state, pidToken] = parts;
+                                state = state.toUpperCase();
+                                if (state === 'LISTENING') state = 'LISTEN';
+                            } else {
+                                if (parts.length < 4) continue;
+                                [, localToken, remoteToken, pidToken] = parts;
+                                state = 'LISTEN';
+                            }
+                            const local = parseEndpointToken(localToken);
+                            if (local.port === null) continue;
+                            const remote = parseEndpointToken(remoteToken);
+                            const pid = Number(pidToken);
+                            const proc = processMap.get(pid);
+                            const entry = {
+                                protocol,
+                                local_address: local.address,
+                                local_port: local.port,
+                                remote_address: remote.address || null,
+                                remote_port: remote.port,
+                                state,
+                                pid: Number.isFinite(pid) ? pid : null,
+                                process_name: proc ? proc.Name || null : null,
+                                executable_path: proc ? proc.ExecutablePath || null : null,
+                                command_line: proc ? proc.CommandLine || null : null,
+                            };
+                            const key = `${entry.protocol}|${entry.local_address}|${entry.local_port}|${entry.pid || 0}|${entry.remote_address || ''}|${entry.remote_port || 0}`;
+                            if (seen.has(key)) continue;
+                            seen.add(key);
+                            entries.push(entry);
+                        }
+                        entries.sort((a, b) =>
+                            (a.local_port - b.local_port) ||
+                            a.protocol.localeCompare(b.protocol) ||
+                            ((a.pid || 0) - (b.pid || 0))
+                        );
+                        resolve(entries);
                     } catch (e) {
                         reject(new Error('Failed to parse port data: ' + e.message));
                     }
@@ -3291,46 +3353,29 @@ $result | ConvertTo-Json -Compress`;
     },
 
     gitOwnCommits: async (projectPath, since, until) => {
-        function readGitConfig(key) {
-            try {
-                const localValue = execFileSync('git', ['config', '--get', key], {
-                    cwd: projectPath, windowsHide: true
-                }).toString().trim();
-                if (localValue) return localValue;
-            } catch (_) {}
-
-            try {
-                const globalValue = execFileSync('git', ['config', '--global', '--get', key], {
-                    windowsHide: true
-                }).toString().trim();
-                if (globalValue) return globalValue;
-            } catch (_) {}
-
-            return undefined;
-        }
-
-        const identity = {
-            name: readGitConfig('user.name'),
-            email: readGitConfig('user.email'),
-        };
+        const identity = await readOwnGitIdentity(projectPath);
         if (!identity.name && !identity.email) {
             throw new Error('No Git author identity configured.');
         }
 
-        let output;
+        const sinceTime = new Date(`${since}T00:00:00`).getTime();
+        const untilTime = new Date(`${until}T00:00:00`).getTime();
+        let output = '';
         try {
-            output = execFileSync('git', [
+            output = await readGit(projectPath, [
                 '--no-pager',
                 'log',
                 '--all',
+                `--since=${since}T00:00:00`,
+                `--until=${until}T00:00:00`,
                 '--format=%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s'
-            ], {
-                cwd: projectPath, windowsHide: true, maxBuffer: 10 * 1024 * 1024
-            }).toString();
+            ]);
         } catch (e) {
-            output = e.stdout ? e.stdout.toString() : '';
+            const stdout = e && e.stdout;
+            output = stdout ? stdout.toString() : '';
         }
 
+        const normalizedEmail = identity.email ? identity.email.toLowerCase() : '';
         const commits = [];
         for (const line of output.split('\n')) {
             const parts = line.split('\x1f');
@@ -3339,9 +3384,10 @@ $result | ConvertTo-Json -Compress`;
             const author = parts[2];
             const email = parts[3];
             const date = parts[4];
-            if (date < since || date >= until) continue;
-            const matched = identity.email
-                ? email.toLowerCase() === identity.email.toLowerCase()
+            const timestamp = new Date(date).getTime();
+            if (!(timestamp >= sinceTime && timestamp < untilTime)) continue;
+            const matched = normalizedEmail
+                ? email.toLowerCase() === normalizedEmail
                 : author === identity.name;
             if (!matched) continue;
 

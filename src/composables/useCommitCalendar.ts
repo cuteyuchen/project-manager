@@ -42,14 +42,31 @@ export function useCommitCalendar() {
     isCurrentCalendarMonth(range.value.year, range.value.month)
   );
 
-  /***********************跨项目提交加载*********************/
+  /** 跨项目提交加载 */
+
+  // 每个项目是否 Git 仓库在一次会话内基本不变；缓存后切换月份不再重复检查 62 个项目。
+  const gitRepoCache = new Map<string, Promise<boolean>>();
+  // 已加载过的月份直接复用，来回切换月份无需重新跑 git log。
+  const monthCache = new Map<string, CommitCalendarItem[]>();
+
+  function checkGitRepo(project: Project): Promise<boolean> {
+    let pending = gitRepoCache.get(project.path);
+    if (!pending) {
+      pending = api.gitCheck(project.path).catch(error => {
+        gitRepoCache.delete(project.path);
+        throw error;
+      });
+      gitRepoCache.set(project.path, pending);
+    }
+    return pending;
+  }
 
   async function loadProjectCommits(
     project: Project,
     monthRange: MonthRange,
   ): Promise<CommitCalendarItem[]> {
     try {
-      const isGitRepo = await api.gitCheck(project.path);
+      const isGitRepo = await checkGitRepo(project);
       if (!isGitRepo) return [];
       const result = await api.gitOwnCommits(
         project.path,
@@ -71,8 +88,9 @@ export function useCommitCalendar() {
   /**
    * 按指定月份拉取数据。不传则刷新当前 range。
    * 注意：不会自动跳回「本月」，便于在历史月点刷新。
+   * force 为 true 时跳过缓存重新读取（用户手动点刷新）。
    */
-  async function refresh(target?: { year: number; month: number }): Promise<void> {
+  async function refresh(target?: { year: number; month: number }, force = false): Promise<void> {
     loading.value = true;
 
     if (target) {
@@ -80,14 +98,28 @@ export function useCommitCalendar() {
     }
 
     const monthRange = range.value;
+    const cacheKey = `${monthRange.startDate}|${monthRange.endDate}`;
 
     try {
+      if (force) {
+        monthCache.delete(cacheKey);
+        gitRepoCache.clear();
+      } else {
+        const cached = monthCache.get(cacheKey);
+        if (cached) {
+          items.value = cached;
+          loaded.value = true;
+          return;
+        }
+      }
       const results = await Promise.all(
         projectStore.projects.map(project => loadProjectCommits(project, monthRange)),
       );
-      items.value = results
+      const nextItems = results
         .flat()
         .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+      monthCache.set(cacheKey, nextItems);
+      items.value = nextItems;
       loaded.value = true;
     } finally {
       loading.value = false;
@@ -114,7 +146,7 @@ export function useCommitCalendar() {
   async function goCurrentMonth(): Promise<void> {
     if (loading.value) return;
     if (isViewingCurrentMonth.value) {
-      await refresh();
+      await refresh(undefined, true);
       return;
     }
     const current = resolveCurrentMonthRange();
