@@ -953,7 +953,7 @@ useAppShortcuts([
         <div class="app-section-divider px-6 py-3 border-b filter-toolbar">
           <div class="app-content-container space-y-3">
             <!-- 第一行：搜索 + 分组/标签 + 排序 -->
-            <div class="flex items-center gap-3 min-w-0">
+            <div class="filter-toolbar-main flex items-center gap-3 min-w-0">
                 <el-input
                     v-model="searchQuery"
                     ref="projectSearchInput"
@@ -990,7 +990,7 @@ useAppShortcuts([
                     <el-option v-for="tag in allTags" :key="tag" :label="tag" :value="tag" />
                 </el-select>
 
-                <div class="flex-1 min-w-2" />
+                <div class="filter-toolbar-spacer flex-1 min-w-2" />
 
                 <!-- 右侧操作区：展开/折叠 + 排序模式 -->
                 <div class="flex items-center gap-2.5 shrink-0 whitespace-nowrap">
@@ -1016,7 +1016,7 @@ useAppShortcuts([
             </div>
 
             <!-- 第二行：基础快捷筛选 + 健康状态 chips + 保存视图/启动组 -->
-            <div class="flex items-center gap-2 flex-wrap">
+            <div class="filter-toolbar-secondary flex items-center gap-2 flex-wrap">
                 <el-segmented v-model="activeQuickFilter" :options="quickFilterOptions" />
                 <span class="w-px h-5 bg-slate-200 dark:bg-slate-700 mx-1" />
                 <el-tooltip
@@ -1037,7 +1037,7 @@ useAppShortcuts([
                     </button>
                 </el-tooltip>
 
-                <div class="flex-1" />
+                <div class="filter-toolbar-secondary-spacer flex-1" />
 
                 <ViewPresetChips
                     :presets="viewPresets"
@@ -1355,5 +1355,31 @@ useAppShortcuts([
 .dashboard-page-leave-to {
   opacity: 0;
   transform: translateY(-8px);
+}
+
+@media (max-width: 900px) {
+  .filter-toolbar-main {
+    flex-wrap: wrap;
+  }
+
+  .filter-toolbar-main .filter-search-input {
+    flex: 1 1 100% !important;
+    max-width: none !important;
+  }
+
+  .filter-toolbar-main .filter-group-select,
+  .filter-toolbar-main .filter-tags-select {
+    flex: 1 1 120px !important;
+    min-width: 0 !important;
+    width: auto !important;
+  }
+
+  .filter-toolbar-main .filter-toolbar-spacer {
+    display: none;
+  }
+
+  .filter-toolbar-secondary .filter-toolbar-secondary-spacer {
+    display: none;
+  }
 }
 </style>

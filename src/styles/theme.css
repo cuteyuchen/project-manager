@@ -292,8 +292,7 @@ textarea:focus-visible {
 /***********************工作台壳层*********************/
 .app-shell {
   position: relative;
-  width: 100vw;
-  min-width: 1120px;
+  width: 100%;
   height: 100vh;
   display: flex;
   flex-direction: column;
@@ -373,6 +372,7 @@ html.has-custom-background .commit-day-muted {
 .app-main {
   position: relative;
   flex: 1;
+  min-width: 0;
   height: 100%;
   overflow: hidden;
   background:
@@ -384,6 +384,7 @@ html.has-custom-background .commit-day-muted {
   position: relative;
   z-index: var(--app-z-base);
   height: 100%;
+  min-width: 0;
 }
 
 .app-surface-sidebar {
@@ -744,7 +745,7 @@ html[data-ui-size='compact'] .app-danger-action {
   -webkit-backdrop-filter: blur(20px) saturate(125%);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 740px) {
   .app-page-header-main {
     align-items: stretch;
     flex-direction: column;
@@ -757,6 +758,7 @@ html[data-ui-size='compact'] .app-danger-action {
 
 .app-content-container {
   width: min(100%, var(--app-content-max));
+  min-width: 0;
   margin-inline: auto;
 }
 
