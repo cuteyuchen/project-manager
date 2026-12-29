@@ -27,7 +27,8 @@ assert(gitMenu.includes('@mouseenter="closeIgnoreSubmenu"'), '悬浮其他主菜
 assert(gitMenu.includes("document.addEventListener('wheel', closeOnViewportChange, true)"), 'Git 文件菜单应在滚轮时关闭');
 assert(history.includes('clampContextMenuPosition'), 'Git History 菜单应限制在视口内');
 assert(history.includes("document.addEventListener('scroll', closeOnViewportChange, true)"), 'Git History 菜单应在滚动时关闭');
-assert(utools.includes("spawn('explorer.exe', [folderPath], { windowsHide: true });"), 'uTools Windows 文件夹打开应显式使用 Explorer');
+assert(utools.includes("if (typeof platform.shellOpenPath === 'function')"), 'uTools/ZTools 文件夹打开应优先调用宿主 shellOpenPath');
+assert(utools.includes("path.join(process.env.SystemRoot || process.env.WINDIR || 'C:\\\\Windows', 'explorer.exe')"), 'Windows 文件夹回退应使用解析后的 Explorer 绝对路径');
 assert(utools.includes('const target = fs.existsSync(normalized) ? normalized : path.dirname(normalized);'), 'uTools 定位不存在目标时应回退到父目录');
 assert(utools.includes("spawn('explorer.exe', ['/select,', target]"), 'uTools 定位应使用分离的 /select 与目标参数');
 assert.equal(utools, ztools, 'uTools 与 ZTools 的外部打开逻辑必须保持一致');

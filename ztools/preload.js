@@ -1116,10 +1116,10 @@ function assertSafeExternalUrl(url) {
 
 // Editor detection helpers
 const PLUGIN_EDITOR_DEFINITIONS = [
-    { name: 'Visual Studio Code', matches: ['visual studio code'], commands: ['code'], relativePaths: [['bin', 'code.cmd'], ['bin', 'code'], ['Code.exe']] },
-    { name: 'Trae CN', matches: ['trae'], commands: ['trae'], relativePaths: [['bin', 'trae.cmd'], ['bin', 'trae'], ['Trae.exe']] },
-    { name: 'Cursor', matches: ['cursor'], commands: ['cursor'], relativePaths: [['bin', 'cursor.cmd'], ['bin', 'cursor'], ['Cursor.exe']] },
-    { name: 'Windsurf', matches: ['windsurf'], commands: ['windsurf'], relativePaths: [['bin', 'windsurf.cmd'], ['bin', 'windsurf'], ['Windsurf.exe']] },
+    { name: 'Visual Studio Code', matches: ['visual studio code'], commands: ['code'], relativePaths: [['bin', 'code.cmd'], ['bin', 'code'], ['Code.exe']], installFolders: ['Microsoft VS Code', 'VSCode'] },
+    { name: 'Trae CN', matches: ['trae'], commands: ['trae'], relativePaths: [['bin', 'trae.cmd'], ['bin', 'trae'], ['Trae.exe']], installFolders: ['Trae CN', 'Trae'] },
+    { name: 'Cursor', matches: ['cursor'], commands: ['cursor'], relativePaths: [['bin', 'cursor.cmd'], ['bin', 'cursor'], ['Cursor.exe']], installFolders: ['cursor', 'Cursor'] },
+    { name: 'Windsurf', matches: ['windsurf'], commands: ['windsurf'], relativePaths: [['bin', 'windsurf.cmd'], ['bin', 'windsurf'], ['Windsurf.exe']], installFolders: ['Windsurf'] },
     { name: 'WebStorm', matches: ['webstorm'], commands: ['webstorm64', 'webstorm'], relativePaths: [['bin', 'webstorm64.exe'], ['bin', 'webstorm']] },
     { name: 'IntelliJ IDEA', matches: ['intellij idea'], commands: ['idea64', 'idea'], relativePaths: [['bin', 'idea64.exe'], ['bin', 'idea']] },
     { name: 'Sublime Text', matches: ['sublime text'], commands: ['subl'], relativePaths: [['sublime_text.exe']] },
@@ -1244,6 +1244,158 @@ function detectAvailableEditorsSync() {
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
+    });
+}
+
+/***********************外部工具打开辅助*********************/
+function stripOuterQuotes(value) {
+    const text = String(value || '').trim();
+    if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
+        return text.slice(1, -1).trim();
+    }
+    return text;
+}
+
+function isExistingFile(filePath) {
+    try {
+        return Boolean(filePath) && fs.existsSync(filePath) && fs.statSync(filePath).isFile();
+    } catch (_) {
+        return false;
+    }
+}
+
+function getWindowsPathExts() {
+    const configured = String(process.env.PATHEXT || '').split(';').map(item => item.trim()).filter(Boolean);
+    return configured.length ? configured : ['.COM', '.EXE', '.BAT', '.CMD'];
+}
+
+function findWindowsExecutableOnPath(command) {
+    const name = stripOuterQuotes(command);
+    if (!name) return '';
+    const hasExtension = Boolean(path.extname(name));
+    const suffixes = hasExtension ? [''] : getWindowsPathExts();
+    const dirs = String(process.env.PATH || process.env.Path || '')
+        .split(';')
+        .map(stripOuterQuotes)
+        .filter(Boolean);
+    for (const dir of dirs) {
+        for (const suffix of suffixes) {
+            const candidate = path.join(dir, name + suffix);
+            if (isExistingFile(candidate)) return candidate;
+        }
+    }
+    return '';
+}
+
+function resolveWindowsExecutableFile(input) {
+    const cleaned = stripOuterQuotes(input);
+    if (!cleaned) return '';
+    const candidates = path.extname(cleaned)
+        ? [cleaned]
+        : [cleaned + '.exe', cleaned + '.cmd', cleaned + '.bat', cleaned + '.com', cleaned];
+    const found = candidates.find(isExistingFile);
+    if (!found) return '';
+    const ext = path.extname(found).toLowerCase();
+    if (ext === '.exe' || ext === '.com' || ext === '.cmd' || ext === '.bat') {
+        return found;
+    }
+    return '';
+}
+
+function preferSiblingEditorExecutable(filePath, definition) {
+    if (!definition || !/\.(cmd|bat)$/i.test(filePath)) return filePath;
+    const directory = path.dirname(filePath);
+    for (const relativeParts of definition.relativePaths) {
+        const candidate = relativeParts[relativeParts.length - 1];
+        if (!/\.exe$/i.test(candidate)) continue;
+        const siblingCandidates = [
+            path.join(directory, candidate),
+            path.resolve(directory, '..', candidate),
+        ];
+        const sibling = siblingCandidates.find(isExistingFile);
+        if (sibling) return sibling;
+    }
+    return filePath;
+}
+
+function resolveWindowsEditorCommand(command) {
+    const cleaned = stripOuterQuotes(command);
+    const fromPath = findWindowsExecutableOnPath(cleaned);
+    if (fromPath) return fromPath;
+
+    const normalized = cleaned.toLowerCase();
+    const definition = PLUGIN_EDITOR_DEFINITIONS.find(item =>
+        item.commands.some(name => name.toLowerCase() === normalized)
+    ) || PLUGIN_EDITOR_DEFINITIONS.find(item =>
+        item.name.toLowerCase() === normalized || item.name.toLowerCase().replace(/\s+/g, '') === normalized
+    );
+    if (definition) {
+        const roots = [
+            process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs'),
+            process.env.ProgramFiles,
+            process.env['ProgramFiles(x86)'],
+            process.env.LOCALAPPDATA,
+        ].filter(Boolean);
+        for (const folder of definition.installFolders || []) {
+            for (const root of roots) {
+                for (const relativeParts of definition.relativePaths) {
+                    const candidate = path.join(root, folder, ...relativeParts);
+                    if (isExistingFile(candidate)) {
+                        return preferSiblingEditorExecutable(candidate, definition);
+                    }
+                }
+            }
+        }
+        const detected = detectAvailableEditorsSync().find(item => item.name === definition.name);
+        if (detected && isExistingFile(detected.path)) {
+            return preferSiblingEditorExecutable(detected.path, definition);
+        }
+    }
+    throw new Error(`未找到编辑器命令 "${cleaned}"。请在「设置 → 编辑器管理」中配置可执行文件路径，或确保该命令已加入 PATH。`);
+}
+
+function spawnDetachedChecked(command, args, options = {}) {
+    return new Promise((resolve, reject) => {
+        let child;
+        try {
+            child = spawn(command, args, {
+                detached: true,
+                stdio: 'ignore',
+                windowsHide: true,
+                ...options,
+            });
+        } catch (error) {
+            reject(error);
+            return;
+        }
+        let settled = false;
+        child.once('error', error => {
+            if (settled) return;
+            settled = true;
+            reject(error);
+        });
+        child.once('spawn', () => {
+            if (settled) return;
+            settled = true;
+            child.unref();
+            resolve();
+        });
+    });
+}
+
+function spawnWindowsCommandFile(commandFile, args) {
+    const tokens = [commandFile, ...args].map(token => {
+        const value = String(token || '');
+        if (/[\r\n"]/.test(value)) {
+            throw new Error(`Unsupported character in path: ${value}`);
+        }
+        return `"${value}"`;
+    });
+    const comspec = process.env.ComSpec || process.env.COMSPEC || 'cmd.exe';
+    // cmd.exe /s strips the outermost quotes, leaving each quoted token intact.
+    return spawnDetachedChecked(comspec, ['/d', '/s', '/c', `"${tokens.join(' ')}"`], {
+        windowsHide: true,
+        windowsVerbatimArguments: true,
     });
 }
 
@@ -2158,15 +2310,39 @@ window.services = {
     },
 
     openFolder: async (folderPath) => {
-        if (process.platform === 'win32') {
-            spawn('explorer.exe', [folderPath], { windowsHide: true });
-            return;
+        const rawTarget = stripOuterQuotes(folderPath);
+        if (!rawTarget) throw new Error('Folder path is empty');
+        if (!fs.existsSync(rawTarget)) throw new Error(`Folder does not exist: ${rawTarget}`);
+        const target = path.resolve(rawTarget);
+
+        let hostError = null;
+        if (typeof platform.shellOpenPath === 'function') {
+            try {
+                const result = await platform.shellOpenPath(target);
+                if (result && typeof result === 'object' && result.success === false) {
+                    hostError = new Error(result.error || 'Failed to open folder');
+                } else {
+                    return;
+                }
+            } catch (error) {
+                hostError = error;
+            }
         }
-        if (process.platform === 'darwin') {
-            spawn('open', [folderPath]);
-            return;
+
+        try {
+            if (process.platform === 'win32') {
+                const explorerExe = path.join(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows', 'explorer.exe');
+                await spawnDetachedChecked(explorerExe, [target], { windowsHide: true });
+                return;
+            }
+            if (process.platform === 'darwin') {
+                await spawnDetachedChecked('open', [target]);
+                return;
+            }
+            await spawnDetachedChecked('xdg-open', [target]);
+        } catch (error) {
+            throw hostError || error;
         }
-        platform.shellOpenPath(folderPath);
     },
 
     openPath: async (filePath) => {
@@ -2272,15 +2448,42 @@ window.services = {
         platform.shellOpenPath(path.dirname(filePath));
     },
 
-    openInEditor: async (path, editor = 'code') => {
+    openInEditor: async (targetPath, editor = 'code') => {
+        const pathToOpen = stripOuterQuotes(targetPath);
+        if (!pathToOpen) throw new Error('Editor target path is empty');
+
+        const requestedEditor = stripOuterQuotes(editor) || 'code';
         // Validate editor: must be a simple command name or an absolute file path
-        const isAbsolutePath = require('path').isAbsolute(editor);
-        const isSimpleName = /^[a-zA-Z0-9_\-]+$/.test(editor);
+        const isAbsolutePath = path.isAbsolute(requestedEditor);
+        const isSimpleName = /^[a-zA-Z0-9_.+\-]+$/.test(requestedEditor);
         if (!isAbsolutePath && !isSimpleName) {
-            console.error(`Disallowed editor: ${editor}`);
+            throw new Error(`Disallowed editor: ${requestedEditor}`);
+        }
+
+        if (process.platform === 'win32') {
+            const executable = isAbsolutePath
+                ? resolveWindowsExecutableFile(requestedEditor)
+                : resolveWindowsEditorCommand(requestedEditor);
+            if (!executable) {
+                throw new Error(`找不到编辑器程序: ${requestedEditor}`);
+            }
+            const ext = path.extname(executable).toLowerCase();
+            if (ext === '.cmd' || ext === '.bat') {
+                await spawnWindowsCommandFile(executable, [pathToOpen]);
+                return;
+            }
+            await spawnDetachedChecked(executable, [pathToOpen]);
             return;
         }
-        spawn(editor, [path], { shell: false });
+
+        try {
+            await spawnDetachedChecked(requestedEditor, [pathToOpen]);
+        } catch (error) {
+            if (error && error.code === 'ENOENT') {
+                throw new Error(`未找到编辑器命令 "${requestedEditor}"。请在「设置 → 编辑器管理」中配置可执行文件路径，或确保该命令已加入 PATH。`);
+            }
+            throw error;
+        }
     },
 
     getAppVersion: async () => {
