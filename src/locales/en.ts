@@ -261,7 +261,7 @@ export default {
     subProjectsUpdated: 'Added {added} and removed {removed} sub projects',
     subProjectNoChanges: 'Sub project levels unchanged, nothing to save',
     applySubProjectChanges: 'Add {added} / Remove {removed}',
-    removeSubProjectsConfirm: 'This removes {count} sub projects; together with their descendants, {total} projects will be removed from the list. Files on disk are not deleted. This cannot be undone. Continue?',
+    removeSubProjectsConfirm: 'This removes {count} sub projects; together with their descendants, {total} projects will be removed from the list. Files on disk are not deleted. Continue?',
     manageSubProjects: 'Manage Sub Projects',
     expandAll: 'Expand All',
     collapseAll: 'Collapse All',

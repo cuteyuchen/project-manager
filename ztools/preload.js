@@ -16,7 +16,7 @@ function isValidVersion(version) {
 // Helper to run command and get output
 function runCmd(cmd) {
     return new Promise((resolve, reject) => {
-        exec(cmd, (error, stdout, stderr) => {
+        exec(cmd, { windowsHide: true }, (error, stdout, stderr) => {
             if (error) reject(error);
             else resolve(stdout.trim());
         });
@@ -1633,19 +1633,27 @@ async function getPluginSystemNodeState() {
 // Bound background I/O across the dashboard, health checks and workspace.
 const gitReadQueue = [];
 let activeGitReads = 0;
-function readGit(cwd, args) {
+function readGit(cwd, args, options = {}) {
     return new Promise((resolve, reject) => {
         const start = () => {
             activeGitReads++;
-            const done = (error, stdout) => {
+            const done = (error, stdout, stderr) => {
                 activeGitReads--;
                 gitReadQueue.shift()?.();
-                if (error) reject(error);
-                else resolve(stdout);
+                if (error) {
+                    if (stdout !== undefined && error.stdout === undefined) error.stdout = stdout;
+                    if (stderr !== undefined && error.stderr === undefined) error.stderr = stderr;
+                    reject(error);
+                } else {
+                    resolve(stdout);
+                }
             };
             try {
                 execFile('git', args, {
-                    cwd, windowsHide: true, timeout: 10000, maxBuffer: 16 * 1024 * 1024,
+                    cwd,
+                    windowsHide: true,
+                    timeout: options.timeout ?? 10000,
+                    maxBuffer: options.maxBuffer ?? 16 * 1024 * 1024,
                     env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
                 }, done);
             } catch (error) {
@@ -1719,20 +1727,34 @@ async function readOwnGitConfigValue(cwd, args) {
 }
 
 function readOwnGitIdentity(projectPath) {
-    let pending = ownGitIdentityCache.get(projectPath);
+    const key = path.resolve(projectPath);
+    let pending = ownGitIdentityCache.get(key);
     if (!pending) {
         pending = (async () => {
-            const readKey = async (key) => {
-                const local = await readOwnGitConfigValue(projectPath, ['config', '--get', key]);
+            const readKey = async (configKey) => {
+                const local = await readOwnGitConfigValue(projectPath, ['config', '--get', configKey]);
                 if (local) return local;
-                return readOwnGitConfigValue(projectPath, ['config', '--global', '--get', key]);
+                return readOwnGitConfigValue(projectPath, ['config', '--global', '--get', configKey]);
             };
             const [name, email] = await Promise.all([readKey('user.name'), readKey('user.email')]);
-            return { name: name || undefined, email: email || undefined };
-        })().catch(() => ({ name: undefined, email: undefined }));
-        ownGitIdentityCache.set(projectPath, pending);
+            const identity = { name: name || undefined, email: email || undefined };
+            if (!identity.name && !identity.email) {
+                ownGitIdentityCache.delete(key);
+            }
+            return identity;
+        })().catch(() => {
+            ownGitIdentityCache.delete(key);
+            return { name: undefined, email: undefined };
+        });
+        ownGitIdentityCache.set(key, pending);
     }
     return pending;
+}
+
+function parseCommitBoundary(value) {
+    const text = String(value || '').trim();
+    if (!text) return Number.NaN;
+    return new Date(text.includes('T') ? text : `${text}T00:00:00`).getTime();
 }
 
 window.services = {
@@ -2349,7 +2371,11 @@ window.services = {
         if (typeof platform.shellOpenPath === 'function') {
             try {
                 const result = await platform.shellOpenPath(target);
-                if (result && typeof result === 'object' && result.success === false) {
+                if (result === false) {
+                    hostError = new Error('Failed to open folder');
+                } else if (typeof result === 'string' && result.trim()) {
+                    hostError = new Error(result.trim());
+                } else if (result && typeof result === 'object' && result.success === false) {
                     hostError = new Error(result.error || 'Failed to open folder');
                 } else {
                     return;
@@ -2468,11 +2494,12 @@ window.services = {
         if (process.platform === 'win32') {
             const normalized = filePath.replace(/\//g, '\\');
             const target = fs.existsSync(normalized) ? normalized : path.dirname(normalized);
-            spawn('explorer.exe', ['/select,', target], { windowsHide: true });
+            const explorerExe = path.join(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows', 'explorer.exe');
+            await spawnDetachedChecked(explorerExe, ['/select,', target], { windowsHide: true });
             return;
         }
         if (process.platform === 'darwin') {
-            spawn('open', ['-R', filePath]);
+            await spawnDetachedChecked('open', ['-R', filePath]);
             return;
         }
         platform.shellOpenPath(path.dirname(filePath));
@@ -2737,13 +2764,19 @@ window.services = {
         return new Promise((resolve, reject) => {
             if (process.platform === 'win32') {
                 // Windows: netstat 拿端口（约 100ms），进程信息用一次 PowerShell CIM 查询补齐，两者并行
-                const runNetstat = new Promise((resolveNetstat) => {
-                    execFile('netstat.exe', ['-ano'], {
+                const netstatPath = path.join(
+                    process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows',
+                    'System32', 'netstat.exe',
+                );
+                const netstatCommand = fs.existsSync(netstatPath) ? netstatPath : 'netstat.exe';
+                const runNetstat = new Promise((resolveNetstat, rejectNetstat) => {
+                    execFile(netstatCommand, ['-ano'], {
                         maxBuffer: 50 * 1024 * 1024,
                         windowsHide: true,
                         encoding: 'utf8',
                     }, (error, stdout) => {
-                        resolveNetstat(error && !stdout ? '' : (stdout || ''));
+                        if (error && !stdout) return rejectNetstat(error);
+                        resolveNetstat(stdout || '');
                     });
                 });
                 const powershellPath = path.join(
@@ -2840,7 +2873,7 @@ Get-CimInstance Win32_Process -ErrorAction SilentlyContinue -Property ProcessId,
                     } catch (e) {
                         reject(new Error('Failed to parse port data: ' + e.message));
                     }
-                });
+                }).catch(reject);
             } else if (process.platform === 'darwin') {
                 // macOS: Use lsof
                 exec('lsof -i -n -P', { maxBuffer: 50 * 1024 * 1024 }, (error, stdout) => {
@@ -2987,12 +3020,27 @@ Get-CimInstance Win32_Process -ErrorAction SilentlyContinue -Property ProcessId,
     // ─── Git ─────────────────────────────────────────────────────────────────
 
     gitCheck: async (projectPath) => {
+        if (!fs.existsSync(projectPath)) {
+            throw new Error(`Project path is not accessible: ${projectPath}`);
+        }
         // Only roots qualify. Worktrees and submodules have a .git file instead of a directory.
         if (!fs.existsSync(path.join(projectPath, '.git'))) return false;
-        const result = await readGit(projectPath, ['rev-parse', '--show-toplevel']);
-        const requested = fs.realpathSync(projectPath);
-        const root = fs.realpathSync(result.trim());
-        return process.platform === 'win32' ? requested.toLowerCase() === root.toLowerCase() : requested === root;
+        let result;
+        try {
+            result = await readGit(projectPath, ['rev-parse', '--show-toplevel']);
+        } catch (error) {
+            if (typeof error?.code === 'number' && !error.killed) return false;
+            throw error;
+        }
+        const topLevel = result.trim();
+        if (!topLevel) return false;
+        try {
+            const requested = fs.realpathSync(projectPath);
+            const root = fs.realpathSync(topLevel);
+            return process.platform === 'win32' ? requested.toLowerCase() === root.toLowerCase() : requested === root;
+        } catch (_) {
+            return false;
+        }
     },
 
     gitInit: async (projectPath) => {
@@ -3001,10 +3049,15 @@ Get-CimInstance Win32_Process -ErrorAction SilentlyContinue -Property ProcessId,
 
     gitSummary: async (projectPath) => {
         const { files, head, upstream } = await readGitSnapshot(projectPath);
-        const isDetached = head === '(detached)';
-        const branch = isDetached ? (await readGit(projectPath, ['rev-parse', '--short', 'HEAD'])).trim() : head;
-        const remoteName = isDetached ? null : await readGit(projectPath, ['config', '--get', `branch.${branch}.remote`])
-            .then(value => value.trim(), error => { if (error.code === 1) return null; throw error; });
+        const isDetached = !head || head === '(detached)';
+        const branch = isDetached
+            ? ((await readGit(projectPath, ['rev-parse', '--short', 'HEAD']).then(value => value.trim(), () => 'HEAD')) || 'HEAD')
+            : head;
+        const remoteName = isDetached || !branch ? null : await readGit(projectPath, ['config', '--get', `branch.${branch}.remote`])
+            .then(value => value.trim() || null, error => {
+                if (typeof error?.code === 'number' && !error.killed) return null;
+                throw error;
+            });
         let operationState = null;
         const gitDir = (await readGit(projectPath, ['rev-parse', '--git-dir'])).trim();
         if (gitDir) {
@@ -3358,19 +3411,25 @@ Get-CimInstance Win32_Process -ErrorAction SilentlyContinue -Property ProcessId,
             throw new Error('No Git author identity configured.');
         }
 
-        const sinceTime = new Date(`${since}T00:00:00`).getTime();
-        const untilTime = new Date(`${until}T00:00:00`).getTime();
+        const sinceTime = parseCommitBoundary(since);
+        const untilTime = parseCommitBoundary(until);
+        const authorFilter = identity.email || identity.name;
         let output = '';
         try {
+            // Git's --since/--until filter by committer date, which drops commits authored in
+            // the target month but rebased/amended later. Filter by author in git and apply the
+            // author-date range below to stay consistent with the Rust backend.
             output = await readGit(projectPath, [
                 '--no-pager',
                 'log',
                 '--all',
-                `--since=${since}T00:00:00`,
-                `--until=${until}T00:00:00`,
+                '--fixed-strings',
+                '--regexp-ignore-case',
+                `--author=${authorFilter}`,
                 '--format=%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s'
-            ]);
+            ], { timeout: 30000 });
         } catch (e) {
+            if (e && (e.killed || e.code === 'ETIMEDOUT')) throw e;
             const stdout = e && e.stdout;
             output = stdout ? stdout.toString() : '';
         }

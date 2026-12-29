@@ -70,7 +70,10 @@ export function useProjectTypeWatch(options: UseProjectTypeWatchOptions = {}) {
   const baseline: AcknowledgedMap = {};
   if (isZTools) {
     try {
-      Object.assign(baseline, JSON.parse(localStorage.getItem(baselineKey) || '{}'));
+      const parsed = JSON.parse(localStorage.getItem(baselineKey) || '{}');
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        Object.assign(baseline, parsed);
+      }
     } catch { /* 本地存储不可用时仅本次会话生效。 */ }
   }
   let intervalId: ReturnType<typeof setInterval> | null = null;

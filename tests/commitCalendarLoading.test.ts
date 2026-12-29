@@ -43,6 +43,25 @@ assert.deepEqual(gitLogPaths.sort(), ['/projects/git', '/projects/no-identity'],
 assert.equal(calendar.totalCommits.value, 1, '有项目读取失败时仍统计其他项目的提交');
 assert.equal(calendar.calendarDays.value.find(day => day.date === '2026-07-09')?.items[0]?.projectId, 'git');
 
+// 命中月份缓存时不应重复查 gitOwnCommits；项目列表变更后应失效重查。
+const callsAfterFirstLoad = gitLogPaths.length;
+await calendar.refresh({ year: 2026, month: 6 });
+assert.equal(gitLogPaths.length, callsAfterFirstLoad, '同一月份在项目列表未变时应命中缓存');
+
+useProjectStore().projects = [...useProjectStore().projects, {
+  id: 'git-2', name: 'git-2', path: '/projects/git-2', type: 'other',
+}];
+await calendar.refresh({ year: 2026, month: 6 });
+assert.ok(gitLogPaths.length > callsAfterFirstLoad, '项目列表变化后月份缓存应失效并重新拉取');
+
+// 从历史月点击「回到本月」应强制重新拉取而非命中旧缓存。
+const now = new Date();
+await calendar.refresh({ year: now.getFullYear(), month: now.getMonth() });
+await calendar.goPrevMonth();
+const callsBeforeGoCurrent = gitLogPaths.length;
+await calendar.goCurrentMonth();
+assert.ok(gitLogPaths.length > callsBeforeGoCurrent, '从历史月回到本月应强制重新拉取');
+
 const view = readFileSync(new URL('../src/views/CommitCalendar.vue', import.meta.url), 'utf8');
 assert.doesNotMatch(view, /skippedSummary|skippedProjects|expandSkipped/, '提交日历不再渲染跳过项目提示');
 assert.match(view, /t\('commitCalendar\.subtitle', \{ month: range\.title, count: totalCommits \}\)/, '日历头部仍显示提交总数');

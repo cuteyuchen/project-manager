@@ -328,7 +328,7 @@ onMounted(() => {
               :total="filteredPorts.length"
               layout="total, sizes, prev, pager, next"
               background
-              small
+              size="small"
           />
         </div>
       </div>

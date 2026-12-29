@@ -260,7 +260,7 @@ export default {
     subProjectsUpdated: '已添加 {added} 个、移除 {removed} 个子项目',
     subProjectNoChanges: '子项目层级没有变化，无需保存',
     applySubProjectChanges: '添加 {added} 个 / 移除 {removed} 个',
-    removeSubProjectsConfirm: '将移除 {count} 个子项目，连同其下级共 {total} 个项目会一并从列表移除，不会删除磁盘文件。此操作不可撤销，是否继续？',
+    removeSubProjectsConfirm: '将移除 {count} 个子项目，连同其下级共 {total} 个项目会一并从列表移除，不会删除磁盘文件。是否继续？',
     manageSubProjects: '管理子项目',
     expandAll: '全部展开',
     collapseAll: '全部折叠',

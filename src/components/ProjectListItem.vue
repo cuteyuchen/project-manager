@@ -344,14 +344,14 @@ function handleDelete() {
                 </button>
                 </div>
                 <button
-                    v-if="treeQuickCommands.length > 2 && !quickCommandsExpanded"
+                    v-if="treeQuickCommands.length > 2"
                     type="button"
                     class="project-quick-command project-quick-expand"
-                    :title="t('dashboard.quickCommandMenu')"
-                    @click.stop="quickCommandsExpanded = true"
+                    :title="quickCommandsExpanded ? t('dashboard.collapseAll') : t('dashboard.quickCommandMenu')"
+                    @click.stop="quickCommandsExpanded = !quickCommandsExpanded"
                 >
-                    <div class="i-mdi-play text-xs" />
-                    <span>+{{ treeQuickCommands.length - 2 }}</span>
+                    <div :class="quickCommandsExpanded ? 'i-mdi-chevron-up' : 'i-mdi-play'" class="text-xs" />
+                    <span v-if="!quickCommandsExpanded">+{{ treeQuickCommands.length - 2 }}</span>
                 </button>
                 <button
                     v-if="gitOverview?.isGitRepo"
@@ -401,13 +401,13 @@ function handleDelete() {
             <!-- ─── 行尾：树模式保留原有常驻操作与高频入口 ─────────────── -->
             <div class="project-row-actions" @click.stop>
             <template v-if="treeMode">
-                <button class="row-action-btn project-action-secondary hover:text-amber-500" :class="{ 'text-amber-500': project.pinned }" :title="project.pinned ? t('dashboard.unpin') : t('dashboard.pin')" @click.stop="handleTogglePin">
+                <button class="row-action-btn hover:text-amber-500" :class="{ 'text-amber-500': project.pinned }" :title="project.pinned ? t('dashboard.unpin') : t('dashboard.pin')" @click.stop="handleTogglePin">
                     <div :class="project.pinned ? 'i-mdi-pin' : 'i-mdi-pin-outline'" class="text-sm" />
                 </button>
                 <button class="row-action-btn hover:text-blue-500" :title="t('dashboard.openInEditor')" @click.stop="openEditor">
                     <div class="i-mdi-code-tags text-sm" />
                 </button>
-                <button class="row-action-btn project-action-secondary hover:text-purple-500" :title="t('dashboard.openInTerminal')" @click.stop="openTerminal">
+                <button class="row-action-btn hover:text-purple-500" :title="t('dashboard.openInTerminal')" @click.stop="openTerminal">
                     <div class="i-mdi-console-line text-sm" />
                 </button>
                 <button class="row-action-btn hover:text-amber-500" :title="t('dashboard.openInExplorer')" @click.stop="openFolder">
@@ -696,6 +696,7 @@ function handleDelete() {
 
 .project-row-stacked .project-row-content {
   align-items: flex-start;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -745,23 +746,6 @@ function handleDelete() {
 .project-run-summary-inline-failed { color: var(--app-danger); }
 .project-run-summary-inline-stopped { color: var(--app-text-secondary); }
 
-@container (max-width: 760px) {
-  .project-row-tree {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-  .project-row-tree .project-row-content {
-    flex: 1 1 100%;
-  }
-  .project-row-tree .project-tree-highlights {
-    flex: 1 1 100%;
-    max-width: 100%;
-  }
-  .project-row-tree .project-row-actions {
-    margin-left: auto;
-  }
-}
-
 .project-row-stacked .project-row-title {
   flex: 1 1 0;
   font-size: var(--app-font-body);
@@ -772,7 +756,9 @@ function handleDelete() {
 }
 
 .project-row-stacked .project-row-actions {
+  flex: 0 0 100%;
   width: 100%;
+  margin-left: 0;
   justify-content: flex-end;
   padding-top: 8px;
   border-top: 1px solid var(--app-border);
@@ -793,10 +779,6 @@ function handleDelete() {
 
 /* 窄屏（如 ZTools 800px 主窗口）：两行网格卡片，左缘与标题对齐 */
 @container (max-width: 860px) {
-  .project-row-tree {
-    padding: 10px 12px;
-  }
-
   .project-row-tree .project-row-content {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -806,6 +788,7 @@ function handleDelete() {
     column-gap: 10px;
     row-gap: 6px;
     align-items: center;
+    padding: 2px;
     flex: 1 1 100%;
     width: 100%;
   }

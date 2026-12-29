@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { createRequire } from 'node:module';
+import vm from 'node:vm';
 
 const read = (file: string) => fs.readFileSync(path.resolve(process.cwd(), file), 'utf8');
 const ztoolsPreload = read('ztools/preload.js');
@@ -16,16 +18,12 @@ assert(ztoolsPreload.includes("if (typeof platform.shellOpenPath === 'function')
 
 const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-plugin-external-open-'));
 const openedFolders: string[] = [];
-let shellOpenPathBehavior: 'success' | 'failure' = 'success';
 
 (globalThis as any).window = {};
 (globalThis as any).ztools = {
   getPath: () => temporaryRoot,
   shellOpenPath: async (target: string) => {
     openedFolders.push(target);
-    if (shellOpenPathBehavior === 'failure') {
-      return { success: false, error: 'host shell open failed' };
-    }
     return { success: true };
   },
   shellShowItemInFolder: () => undefined,
@@ -162,8 +160,73 @@ async function main() {
     }
   }
 
-  // 宿主 shellOpenPath 失败时应通过回退路径报错；在非 Windows 环境避免真正弹出外部程序，
-  // Windows 下仅在宿主返回失败时验证错误可被感知（不触发真实 Explorer 打开）。
+  // 宿主 shellOpenPath 返回对象失败、非空错误串或 false 时，均应回退到系统命令，
+  // 且回退命令本身失败时保留宿主错误提示（使用 mock spawn，不拉起真实外部程序）。
+  const spawnedCalls: Array<{ command: string; args: string[] }> = [];
+  let mockSpawnShouldFail = false;
+  let hostOpenResult: unknown = { success: false, error: 'host shell open failed' };
+  const sandboxContext = vm.createContext({
+    process, Buffer, URL, console, setTimeout, clearTimeout, setInterval, clearInterval,
+    window: {},
+    ztools: {
+      getPath: () => temporaryRoot,
+      shellOpenPath: async () => hostOpenResult,
+      shellShowItemInFolder: () => undefined,
+      shellOpenExternal: () => undefined,
+    },
+    require(id: string) {
+      if (id !== 'child_process') return requireFromHere(id);
+      return {
+        ...requireFromHere(id),
+        spawn(command: string, args: string[]) {
+          spawnedCalls.push({ command, args });
+          const fakeChild = new EventEmitter() as EventEmitter & { unref: () => void };
+          fakeChild.unref = () => undefined;
+          queueMicrotask(() => {
+            if (mockSpawnShouldFail) fakeChild.emit('error', new Error('fallback spawn failed'));
+            else fakeChild.emit('spawn');
+          });
+          return fakeChild;
+        },
+      };
+    },
+  });
+  vm.runInContext(ztoolsPreload, sandboxContext);
+  const sandboxServices = sandboxContext.window.services as {
+    openFolder(folderPath: string): Promise<void>;
+    revealInFolder(filePath: string): Promise<void>;
+  };
+
+  for (const failureResult of [
+    { success: false, error: 'host object failure' },
+    'Electron shell.openPath error string',
+    false,
+  ]) {
+    spawnedCalls.length = 0;
+    mockSpawnShouldFail = false;
+    hostOpenResult = failureResult;
+    await sandboxServices.openFolder(projectDir);
+    assert.equal(spawnedCalls.length, 1, `宿主返回 ${JSON.stringify(failureResult)} 时应触发系统命令回退`);
+    assert.deepEqual(Array.from(spawnedCalls[0].args), [path.resolve(projectDir)]);
+  }
+
+  mockSpawnShouldFail = true;
+  hostOpenResult = 'Electron shell.openPath error string';
+  await assert.rejects(
+    () => sandboxServices.openFolder(projectDir),
+    /Electron shell\.openPath error string/,
+    '宿主与回退均失败时应上报宿主错误',
+  );
+
+  if (process.platform === 'win32') {
+    spawnedCalls.length = 0;
+    mockSpawnShouldFail = false;
+    await sandboxServices.revealInFolder(projectDir);
+    assert.equal(spawnedCalls.length, 1, 'revealInFolder 在 Windows 应通过 checked spawn 启动解析后的 Explorer');
+    assert.match(spawnedCalls[0].command, /explorer\.exe$/i);
+    assert.deepEqual(Array.from(spawnedCalls[0].args), ['/select,', projectDir]);
+  }
+
   console.log('plugin external open tests passed');
 }
 

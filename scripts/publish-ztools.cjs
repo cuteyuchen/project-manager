@@ -1,4 +1,5 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execSync } = require('child_process');
 const { assertReleaseVersion, extractReleaseNotes } = require('./release-utils.cjs');
@@ -44,10 +45,16 @@ function normalizeChangelogForCommit(changelog) {
 
 /**
  * plugin-cli 校验的版本标题只接受「## 1.10.4 - YYYY-MM-DD」，
- * 带 v 前缀会被判定为「缺少标准版本标题」，这里去掉该前缀。
+ * 且在首个 ### 子标题前必须有至少一行非空正文，否则会被判定为缺少有效更新日志。
  */
-function normalizeReleaseHeading(section) {
-    return section.replace(/^##\s+v(?=\d)/i, '## ');
+function normalizeReleaseHeading(section, version) {
+    const normalized = section.replace(/^##\s+v(?=\d)/i, '## ');
+    const lines = normalized.split(/\r?\n/);
+    const firstNonEmptyAfterHeading = lines.slice(1).findIndex(line => line.trim().length > 0);
+    if (firstNonEmptyAfterHeading >= 0 && /^#{1,6}\s+/.test(lines[firstNonEmptyAfterHeading + 1])) {
+        lines.splice(1, 0, '', `项目管理器 v${version} 版本更新。`);
+    }
+    return lines.join('\n');
 }
 
 const isDryRun = process.argv.includes('--dry-run');
@@ -93,8 +100,9 @@ try {
     copyRecursive(path.join(rootDir, 'public', 'logo.png'), path.join(ztoolsPublishRepoDir, 'logo.png'));
     copyRecursive(path.join(rootDir, 'README.md'), path.join(ztoolsPublishRepoDir, 'README.md'));
     copyRecursive(path.join(rootDir, 'docs', 'images'), path.join(ztoolsPublishRepoDir, 'docs', 'images'));
-    // CI custom build script at root
-    copyRecursive(path.join(rootDir, 'ztools', 'build-plugin.sh'), path.join(ztoolsPublishRepoDir, 'build-plugin.sh'));
+    // CI custom build script at root (normalize to LF for Linux runners)
+    const buildScript = fs.readFileSync(path.join(rootDir, 'ztools', 'build-plugin.sh'), 'utf8').replace(/\r\n/g, '\n');
+    fs.writeFileSync(path.join(ztoolsPublishRepoDir, 'build-plugin.sh'), buildScript, 'utf8');
 
     // package.json (keep build scripts for CI)
     const publishPackageJson = {
@@ -110,24 +118,20 @@ try {
     writeJson(publishPluginJsonPath, publishPluginJson, 4);
 
     fs.writeFileSync(
-        path.join(ztoolsPublishRepoDir, '.release-source.txt'),
-        `source-only publish workspace for ztools v${version}\n`,
-        'utf8'
-    );
-    fs.writeFileSync(
         path.join(ztoolsPublishRepoDir, 'CHANGELOG.md'),
-        `# 更新日志\n\n${normalizeReleaseHeading(changelogContent.trim())}\n`,
+        `# 更新日志\n\n${normalizeReleaseHeading(changelogContent.trim(), version)}\n`,
         'utf8'
     );
 
     run('git init', { cwd: ztoolsPublishRepoDir });
-    fs.writeFileSync(
-        path.join(ztoolsPublishRepoDir, '.release-commit-message.txt'),
-        commitMessage,
-        'utf8'
-    );
-    run('git add .', { cwd: ztoolsPublishRepoDir });
-    run('git commit -F .release-commit-message.txt', { cwd: ztoolsPublishRepoDir });
+    const commitMsgPath = path.join(os.tmpdir(), `ztools-commit-msg-${process.pid}-${Date.now()}.txt`);
+    fs.writeFileSync(commitMsgPath, commitMessage, 'utf8');
+    try {
+        run('git add .', { cwd: ztoolsPublishRepoDir });
+        run(`git commit -F "${commitMsgPath}"`, { cwd: ztoolsPublishRepoDir });
+    } finally {
+        fs.rmSync(commitMsgPath, { force: true });
+    }
 
     // plugin-cli reads plugin.json from cwd; plugin.json is at repo root
     run('npx @ztools-center/plugin-cli@latest publish', { cwd: ztoolsPublishRepoDir });

@@ -282,10 +282,13 @@ onMounted(() => {
         let changed = false;
 
         for (const entry of entries) {
-            const projectId = (entry.target as HTMLElement).dataset.projectId;
+            const target = entry.target as HTMLElement;
+            const projectId = target.dataset.projectId;
             if (!projectId) continue;
 
-            const measured = Math.ceil(entry.contentRect.height);
+            // 拖拽模式下的行间距来自外层 space-y-2（margin），不在 contentRect 内，需补回与虚拟模式一致的槽位高度。
+            const measured = Math.ceil(entry.contentRect.height)
+                + (target.classList.contains('draggable-item') ? PROJECT_LIST_ITEM_GAP : 0);
             if (nextHeights[projectId] !== measured) {
                 nextHeights[projectId] = measured;
                 changed = true;
@@ -729,7 +732,8 @@ async function refreshRenderedGitStatuses(force = false, cancelled = () => false
 }
 
 watch(() => {
-    if (isZTools && (initialRows.value !== Infinity || !autoCheck.value || !dashboardActive.value || drilledRootId.value || refreshing.value)) return null;
+    if (isZTools && (initialRows.value !== Infinity || !dashboardActive.value || drilledRootId.value || refreshing.value)) return null;
+    if (isZTools && !autoCheck.value && activeQuickFilter.value !== 'dirty') return null;
     return gitTargets.value.map(p => [p.id, p.path]);
 }, (targets, _, onCleanup) => {
     if (!targets) return;
@@ -1065,6 +1069,7 @@ useAppShortcuts([
                   <div
                      v-for="project in mountedRoots"
                      :key="project.id"
+                     :ref="(el) => isZTools && registerProjectItemRef(project.id, resolveElementRef(el))"
                      :data-project-id="project.id"
                      class="draggable-item"
                      :class="{ 'draggable-item-active': dragState.dragging && dragState.projectId === project.id }"

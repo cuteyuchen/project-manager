@@ -48,6 +48,13 @@ export function useCommitCalendar() {
   const gitRepoCache = new Map<string, Promise<boolean>>();
   // 已加载过的月份直接复用，来回切换月份无需重新跑 git log。
   const monthCache = new Map<string, CommitCalendarItem[]>();
+  let cachedProjectsSignature = '';
+
+  function buildProjectsSignature(): string {
+    return projectStore.projects
+      .map(project => `${project.id}\0${project.path}\0${project.name}`)
+      .join('\n');
+  }
 
   function checkGitRepo(project: Project): Promise<boolean> {
     let pending = gitRepoCache.get(project.path);
@@ -99,8 +106,14 @@ export function useCommitCalendar() {
 
     const monthRange = range.value;
     const cacheKey = `${monthRange.startDate}|${monthRange.endDate}`;
+    const projectsSignature = buildProjectsSignature();
 
     try {
+      if (projectsSignature !== cachedProjectsSignature) {
+        monthCache.clear();
+        gitRepoCache.clear();
+        cachedProjectsSignature = projectsSignature;
+      }
       if (force) {
         monthCache.delete(cacheKey);
         gitRepoCache.clear();
@@ -150,7 +163,7 @@ export function useCommitCalendar() {
       return;
     }
     const current = resolveCurrentMonthRange();
-    await refresh({ year: current.year, month: current.month });
+    await refresh({ year: current.year, month: current.month }, true);
   }
 
   return {

@@ -454,6 +454,7 @@ export const useGitStore = defineStore('git', () => {
   }
 
   async function ensureListOverview(id: string, path: string, force = false): Promise<void> {
+    if (!force && coldStorage.value) return;
     const cached = listOverviews.value[id];
     if (!force && cached?.path === path && Date.now() - cached.updated < SUMMARY_STATUS_MAX_AGE) return;
     if (!force && repoPaths.get(id) === path && status.value[id] && isFresh(summaryStatusLoadedAt.value, id, SUMMARY_STATUS_MAX_AGE)) return;
@@ -493,7 +494,20 @@ export const useGitStore = defineStore('git', () => {
     summaryRequests.set(projectId, request);
     try {
       const result = await api.gitSummary(path);
-      if (summaryRequests.get(projectId) === request) summary.value[projectId] = result;
+      if (summaryRequests.get(projectId) !== request) return;
+      summary.value[projectId] = result;
+      // 后台 autoFetch 只刷新 summary：同步回写列表概览的 ahead/behind，避免列表徽标停在旧缓存。
+      const existingOverview = listOverviews.value[projectId];
+      if (existingOverview && existingOverview.path === path) {
+        listOverviews.value[projectId] = {
+          ...existingOverview,
+          value: {
+            ...existingOverview.value,
+            ahead: result.ahead,
+            behind: result.behind,
+          },
+        };
+      }
     } catch (e) {
       console.error('Failed to get git summary:', e);
     }
