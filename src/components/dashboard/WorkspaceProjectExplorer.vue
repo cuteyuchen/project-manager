@@ -530,6 +530,18 @@ async function editorOpen(): Promise<void> {
   await openFile(payload.project, payload.relativePath);
 }
 
+async function copyProjectPath(): Promise<void> {
+  const project = contextMenu.value?.payload.project;
+  if (!project) return;
+  closeContextMenu();
+  try {
+    await navigator.clipboard.writeText(project.path);
+    ElMessage.success(t('dashboard.pathCopied'));
+  } catch (error) {
+    reportExplorerError('copy project path', error);
+  }
+}
+
 /***********************项目操作派发*********************/
 async function handleProjectAction(project: Project, action: ExplorerProjectAction): Promise<void> {
   closeContextMenu();
@@ -558,16 +570,16 @@ async function handleProjectAction(project: Project, action: ExplorerProjectActi
     const hasChildren = projectStore.getChildren(project.id).length > 0;
     const projectIds = [project.id, ...projectStore.collectDescendantIds(project.id)];
     const dirtyWarning = editorStore.hasDirtyDocuments(projectIds)
-      ? '\n\n该项目有未保存的编辑器内容，删除后这些文档会关闭。'
+      ? '\n\n该项目有未保存的编辑器内容，移除后这些文档会关闭。'
       : '';
     try {
       await ElMessageBox.confirm(
-        `${hasChildren ? `项目「${project.name}」及其子项目将被删除。` : `确定删除项目「${project.name}」吗？`}${dirtyWarning}`,
-        '删除项目',
-        { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+        `${hasChildren ? `项目「${project.name}」及其子项目将从项目管理器移除，不会删除磁盘文件。` : `确定从项目管理器移除项目「${project.name}」吗？不会删除磁盘文件。`}${dirtyWarning}`,
+        '从列表移除',
+        { type: 'warning', confirmButtonText: '移除', cancelButtonText: '取消' },
       );
       projectStore.removeProject(project.id);
-      ElMessage.success('项目已删除');
+      ElMessage.success('已从列表移除项目');
     } catch {
       // 用户取消确认时不打断 Explorer。
     }
@@ -732,6 +744,10 @@ onUnmounted(() => {
           <button type="button" class="context-item" @click="handleContextProjectAction('folder')">
             <div class="i-mdi-folder-open-outline" />
             <span>{{ t('dashboard.openFolder') }}</span>
+          </button>
+          <button type="button" class="context-item" @click="copyProjectPath">
+            <div class="i-mdi-content-copy" />
+            <span>{{ t('dashboard.copyProjectPath') }}</span>
           </button>
           <button type="button" class="context-item" @click="createItem('file')">
             <div class="i-mdi-file-plus-outline" />

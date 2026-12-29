@@ -1441,6 +1441,20 @@ function describeAiTestError(error: any): string {
             </div>
           </div>
         </div>
+        <div v-if="target === 'ztools'" class="settings-row-line">
+          <div>
+            <div class="settings-row-title">{{ t('settings.gitAutoCheck') }}</div>
+            <div class="settings-row-desc">{{ t('settings.gitAutoCheckHint') }}</div>
+          </div>
+          <el-switch v-model="draft.gitAutoCheck" :aria-label="t('settings.gitAutoCheck')" />
+        </div>
+        <div v-if="target === 'ztools'" class="settings-row-line">
+          <div>
+            <div class="settings-row-title">{{ t('settings.gitAutoFetch') }}</div>
+            <div class="settings-row-desc">{{ t('settings.gitAutoFetchHint') }}</div>
+          </div>
+          <el-switch v-model="draft.gitAutoFetch" :disabled="!draft.gitAutoCheck" :aria-label="t('settings.gitAutoFetch')" />
+        </div>
         <div class="settings-row-line">
           <div>
             <div class="settings-row-title">{{ t('settings.language') }}</div>

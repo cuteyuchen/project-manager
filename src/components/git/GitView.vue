@@ -377,6 +377,7 @@ async function handleRepositoryChanged() {
 // Auto-refresh when window regains focus (e.g. after alt-tab)
 let unlistenFocus: (() => void) | null = null;
 api.onWindowFocus(() => {
+  if (import.meta.env.VITE_TARGET === 'ztools' && settingsStore.settings.gitAutoCheck === false) return;
   if (!isViewActive.value || !activeProject.value || gitStore.coldStorage) return;
   scheduleRefresh({
     force: true,

@@ -38,7 +38,7 @@ export function useProjectHealth(options: {
     const allProjects = projectStore.projects;
     const counts = countProjectHealth(
       allProjects,
-      id => healthStore.snapshots[id],
+      getHealth,
       id => projectStore.runningProjectCount[id] ?? 0,
     );
     return { total: allProjects.length, ...counts };

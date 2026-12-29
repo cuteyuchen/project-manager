@@ -40,8 +40,8 @@ export function summarizeGitStatus(
   summary?: GitSummary,
 ): ProjectGitOverview | undefined {
   // 领先/落后来自最近一次 fetch 的远端跟踪分支，工作区状态还没拿到也要能显示
-  const ahead = summary?.ahead ?? 0;
-  const behind = summary?.behind ?? 0;
+  const ahead = summary?.ahead ?? status?.ahead ?? 0;
+  const behind = summary?.behind ?? status?.behind ?? 0;
   if (isGitRepo === undefined && !status) return undefined;
   if (isGitRepo === false) {
     return { isGitRepo: false, modified: 0, added: 0, deleted: 0, conflicted: 0, total: 0, clean: true, ahead: 0, behind: 0 };

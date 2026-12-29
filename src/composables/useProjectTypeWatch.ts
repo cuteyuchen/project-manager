@@ -57,13 +57,22 @@ export interface UseProjectTypeWatchOptions {
  * 检测只比对清单文件推导出的字段，不写磁盘；用户确认后才更新项目配置。
  */
 export function useProjectTypeWatch(options: UseProjectTypeWatchOptions = {}) {
-  const intervalMs = options.intervalMs ?? 15_000;
+  const isZTools = import.meta.env.VITE_TARGET === 'ztools';
+  const intervalMs = options.intervalMs ?? (isZTools ? 60_000 : 15_000);
   const initialDelayMs = options.initialDelayMs ?? 3_000;
 
   const store = useProjectStore();
   const { t } = useI18n();
 
   const acknowledged = loadAcknowledged();
+  // 导入时已有的类型差异属于用户现有配置。以首次读取的磁盘签名为基准。
+  const baselineKey = 'project-type-watch-baseline-v1';
+  const baseline: AcknowledgedMap = {};
+  if (isZTools) {
+    try {
+      Object.assign(baseline, JSON.parse(localStorage.getItem(baselineKey) || '{}'));
+    } catch { /* 本地存储不可用时仅本次会话生效。 */ }
+  }
   let intervalId: ReturnType<typeof setInterval> | null = null;
   let initialTimeout: ReturnType<typeof setTimeout> | null = null;
   let started = false;
@@ -208,6 +217,7 @@ export function useProjectTypeWatch(options: UseProjectTypeWatchOptions = {}) {
     if (hasOpenMessageBox()) return;
 
     scanning = true;
+    let baselineChanged = false;
     try {
       const changedPath = onlyPath ? normalizePath(onlyPath) : '';
       const targets = store.projects.filter((project) => {
@@ -216,7 +226,13 @@ export function useProjectTypeWatch(options: UseProjectTypeWatchOptions = {}) {
         return projectPath === changedPath || projectPath.startsWith(`${changedPath}/`);
       });
 
+      let processed = 0;
       for (const project of targets) {
+        if (isZTools && ++processed % 8 === 0) {
+          // Target ES2020, including hosts without Promise.withResolvers.
+          await new Promise<void>(resolve => setTimeout(resolve, 0));
+          if (!started || document.hidden) return;
+        }
         if (prompting) return;
         // 正在跑命令的项目不动配置：类型切换会影响运行会话的环境展示
         if (store.runningProjectCount[project.id]) continue;
@@ -232,6 +248,14 @@ export function useProjectTypeWatch(options: UseProjectTypeWatchOptions = {}) {
           continue;
         }
 
+        const signature = projectSnapshotSignature(createSnapshotFromScan(info));
+        if (isZTools) {
+          const previous = baseline[current.id];
+          if (previous?.path === current.path && previous.signature === signature) continue;
+          baseline[current.id] = { path: current.path, signature };
+          baselineChanged = true;
+          if (previous?.path !== current.path && !onlyPath) continue;
+        }
         const diff = diffProjectSnapshot(current, info);
         if (!diff) {
           // 内容已回到与配置一致，清掉旧签名，避免下次真变化被挡
@@ -242,13 +266,17 @@ export function useProjectTypeWatch(options: UseProjectTypeWatchOptions = {}) {
           continue;
         }
 
-        const signature = projectSnapshotSignature(createSnapshotFromScan(info));
         if (isAcknowledged(current, signature)) continue;
 
         await promptForUpdate(current, info, diff, signature);
         return;
       }
     } finally {
+      if (baselineChanged) {
+        const live = new Set(store.projects.map(project => project.id));
+        for (const id of Object.keys(baseline)) if (!live.has(id)) delete baseline[id];
+        try { localStorage.setItem(baselineKey, JSON.stringify(baseline)); } catch { /* 仅本次会话生效。 */ }
+      }
       scanning = false;
     }
   }
@@ -276,8 +304,10 @@ export function useProjectTypeWatch(options: UseProjectTypeWatchOptions = {}) {
     intervalId = setInterval(() => {
       void scanTargets();
     }, intervalMs);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleWindowFocus);
+    if (!isZTools) {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      window.addEventListener('focus', handleWindowFocus);
+    }
     window.addEventListener(PROJECT_FILES_CHANGED_EVENT, handleFilesChanged);
   }
 

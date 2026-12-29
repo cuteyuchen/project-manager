@@ -51,11 +51,9 @@ const calendarGridStyle = computed(() => {
 });
 
 function formatCommitTime(date: string): string {
-  return new Date(date).toLocaleTimeString('zh-CN', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
+  const target = new Date(date);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${pad(target.getHours())}:${pad(target.getMinutes())}`;
 }
 
 function formatCommitDateTime(date: string): string {
@@ -233,7 +231,7 @@ onActivated(refreshIfNeeded);
           <button
             class="app-primary-action !min-h-8 !rounded-md !px-3 !py-1.5"
             :disabled="loading"
-            @click="refresh()"
+            @click="refresh(undefined, true)"
           >
             <div class="i-mdi-refresh text-sm" :class="{ 'animate-spin': loading }" />
             <span>{{ t('common.refresh') }}</span>

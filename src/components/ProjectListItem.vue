@@ -4,7 +4,7 @@ import { useProjectStore } from '../stores/project';
 import { useWorkspaceEditorStore } from '../stores/workspaceEditor';
 import HealthBadge from './dashboard/HealthBadge.vue';
 import type { ProjectHealthSnapshot } from '../types';
-import { computed } from 'vue';
+import { computed, shallowRef } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useI18n } from 'vue-i18n';
 import { getCustomCommandDisplayName, getProjectCommandRunId } from '../utils/projectCommands';
@@ -135,6 +135,8 @@ const extraTagsCount = computed(() => {
 const treeQuickCommands = computed(() => props.treeMode
     ? resolveProjectQuickCommands(props.project)
     : []);
+/** 窄屏默认只显示前两个快捷命令，点 +N 后在行内展开全部 */
+const quickCommandsExpanded = shallowRef(false);
 
 function isQuickCommandRunning(command: ProjectQuickCommand): boolean {
     return !!store.runningStatus[getProjectCommandRunId(props.project.id, command.type, command.id)];
@@ -183,6 +185,15 @@ function handleTogglePin() {
         store.unpinProject(props.project.id);
     } else {
         store.pinProject(props.project.id);
+    }
+}
+
+async function handleCopyPath() {
+    try {
+        await navigator.clipboard.writeText(props.project.path);
+        ElMessage.success(t('dashboard.pathCopied'));
+    } catch (error) {
+        ElMessage.error(`${t('common.error')}: ${String(error)}`);
     }
 }
 
@@ -250,16 +261,13 @@ function handleDelete() {
                 </button>
             </div>
 
-            <!-- ─── 健康状态点 ───────────────────────────────
-                 置顶状态不在这里重复显示：行尾操作区的图钉按钮已经用
-                 实心/空心 + 琥珀色表达了置顶与否，两处都画会让卡片很杂乱。 -->
-            <div v-if="healthSnapshot" class="project-row-status">
-                <HealthBadge :snapshot="healthSnapshot" :level="healthLevel ?? 'unknown'" />
-            </div>
-
             <!-- ─── 主体：名称 / 路径 / 标签 ─────────────── -->
             <div class="project-row-main">
                 <div class="project-row-title-line">
+                    <!-- ─── 健康状态点（置顶状态不重复画点，行尾图钉已表达） ─── -->
+                    <div v-if="healthSnapshot" class="project-row-status shrink-0">
+                        <HealthBadge :snapshot="healthSnapshot" :level="healthLevel ?? 'unknown'" />
+                    </div>
                     <h3
                         class="project-row-title"
                         :class="isActive ? 'text-blue-700 dark:text-blue-400' : 'text-slate-700 dark:text-slate-200'"
@@ -268,7 +276,15 @@ function handleDelete() {
                         {{ displayName || project.name }}
                     </h3>
                     <span v-if="moduleKindLabel" class="project-kind-chip shrink-0">{{ moduleKindLabel }}</span>
-                    <span class="project-row-path">{{ project.path }}</span>
+                    <button
+                        type="button"
+                        class="project-row-path"
+                        :title="t('dashboard.copyProjectPath')"
+                        @click.stop="handleCopyPath"
+                    >
+                        <span class="project-row-path-text">{{ project.path }}</span>
+                        <div class="i-mdi-content-copy project-row-path-copy" aria-hidden="true" />
+                    </button>
                     <div
                         v-if="isRunning && !treeMode"
                         class="project-running-dot shrink-0"
@@ -307,7 +323,13 @@ function handleDelete() {
             </div>
 
             <!-- ─── 树行中右侧：快捷命令 / Git / 运行状态 ──────────── -->
-            <div v-if="treeMode && (treeQuickCommands.length > 0 || gitOverview?.isGitRepo || isRunning)" class="project-tree-highlights" @click.stop>
+            <div
+                v-if="treeMode && (treeQuickCommands.length > 0 || gitOverview?.isGitRepo || isRunning)"
+                class="project-tree-highlights"
+                :class="{ 'is-expanded': quickCommandsExpanded }"
+                @click.stop
+            >
+                <div class="project-quick-command-list">
                 <button
                     v-for="command in treeQuickCommands"
                     :key="`${command.type}:${command.id}`"
@@ -319,6 +341,17 @@ function handleDelete() {
                 >
                     <div :class="isQuickCommandRunning(command) ? 'i-mdi-stop' : 'i-mdi-play'" class="text-xs" />
                     <span class="truncate">{{ getQuickCommandLabel(command) }}</span>
+                </button>
+                </div>
+                <button
+                    v-if="treeQuickCommands.length > 2 && !quickCommandsExpanded"
+                    type="button"
+                    class="project-quick-command project-quick-expand"
+                    :title="t('dashboard.quickCommandMenu')"
+                    @click.stop="quickCommandsExpanded = true"
+                >
+                    <div class="i-mdi-play text-xs" />
+                    <span>+{{ treeQuickCommands.length - 2 }}</span>
                 </button>
                 <button
                     v-if="gitOverview?.isGitRepo"
@@ -364,18 +397,17 @@ function handleDelete() {
                 </span>
                 <div class="i-mdi-chevron-right text-base text-slate-400 dark:text-slate-500" />
             </div>
-        </div>
 
-        <!-- ─── 行尾：树模式保留原有常驻操作与高频入口 ─────────────── -->
-        <div class="project-row-actions" @click.stop>
+            <!-- ─── 行尾：树模式保留原有常驻操作与高频入口 ─────────────── -->
+            <div class="project-row-actions" @click.stop>
             <template v-if="treeMode">
-                <button class="row-action-btn hover:text-amber-500" :class="{ 'text-amber-500': project.pinned }" :title="project.pinned ? t('dashboard.unpin') : t('dashboard.pin')" @click.stop="handleTogglePin">
+                <button class="row-action-btn project-action-secondary hover:text-amber-500" :class="{ 'text-amber-500': project.pinned }" :title="project.pinned ? t('dashboard.unpin') : t('dashboard.pin')" @click.stop="handleTogglePin">
                     <div :class="project.pinned ? 'i-mdi-pin' : 'i-mdi-pin-outline'" class="text-sm" />
                 </button>
                 <button class="row-action-btn hover:text-blue-500" :title="t('dashboard.openInEditor')" @click.stop="openEditor">
                     <div class="i-mdi-code-tags text-sm" />
                 </button>
-                <button class="row-action-btn hover:text-purple-500" :title="t('dashboard.openInTerminal')" @click.stop="openTerminal">
+                <button class="row-action-btn project-action-secondary hover:text-purple-500" :title="t('dashboard.openInTerminal')" @click.stop="openTerminal">
                     <div class="i-mdi-console-line text-sm" />
                 </button>
                 <button class="row-action-btn hover:text-amber-500" :title="t('dashboard.openInExplorer')" @click.stop="openFolder">
@@ -414,6 +446,7 @@ function handleDelete() {
                 <div class="i-mdi-delete text-sm" />
             </button>
             </template>
+            </div>
         </div>
 
     </div>
@@ -463,6 +496,7 @@ function handleDelete() {
 
 .project-row-actions {
   gap: 2px;
+  margin-left: auto;
 }
 
 .project-row-child {
@@ -477,6 +511,7 @@ function handleDelete() {
 }
 
 .project-row-tree {
+  flex-wrap: wrap;
   gap: 6px;
   padding: var(--app-row-padding-y) 10px;
 }
@@ -600,14 +635,43 @@ function handleDelete() {
 }
 
 .project-row-path {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   font-size: var(--app-font-meta);
   line-height: var(--app-line-height-caption);
   color: var(--app-text-muted);
+}
+
+.project-row-path-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-row-path-copy {
+  flex-shrink: 0;
+  font-size: 12px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.project-row-path:hover {
+  color: var(--app-primary);
+}
+
+.project-row-path:hover .project-row-path-copy,
+.project-row-path:focus-visible .project-row-path-copy {
+  opacity: 1;
 }
 
 .project-row-meta {
@@ -717,6 +781,99 @@ function handleDelete() {
 .project-row-stacked .row-action-btn {
   width: 32px;
   height: 32px;
+}
+
+.project-quick-command-list {
+  display: contents;
+}
+
+.project-quick-expand {
+  display: none;
+}
+
+/* 窄屏（如 ZTools 800px 主窗口）：两行网格卡片，左缘与标题对齐 */
+@container (max-width: 860px) {
+  .project-row-tree {
+    padding: 10px 12px;
+  }
+
+  .project-row-tree .project-row-content {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "leading main actions"
+      "leading highlights highlights";
+    column-gap: 10px;
+    row-gap: 6px;
+    align-items: center;
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .project-row-tree .project-row-leading {
+    grid-area: leading;
+    align-self: start;
+    gap: 4px;
+    padding-top: 2px;
+  }
+
+  .project-row-tree .project-row-main {
+    grid-area: main;
+    display: block;
+    min-width: 0;
+  }
+
+  .project-row-tree .project-row-title-line {
+    flex-wrap: wrap;
+    row-gap: 3px;
+    column-gap: 8px;
+  }
+
+  .project-row-tree .project-row-path {
+    flex-basis: 100%;
+  }
+
+  .project-row-tree .project-row-actions {
+    grid-area: actions;
+    align-self: start;
+    gap: 0;
+    margin-left: 0;
+  }
+
+  .project-row-tree .row-action-btn {
+    width: 24px;
+    height: 24px;
+  }
+
+  .project-row-tree .project-tree-highlights {
+    grid-area: highlights;
+    max-width: 100%;
+    flex-wrap: nowrap;
+    overflow: hidden;
+    gap: 6px;
+  }
+
+  .project-row-tree .project-quick-command-list .project-quick-command:nth-child(n+3) {
+    display: none;
+  }
+
+  .project-row-tree .project-tree-highlights.is-expanded {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+
+  .project-row-tree .project-tree-highlights.is-expanded .project-quick-command-list .project-quick-command:nth-child(n+3) {
+    display: inline-flex;
+  }
+
+  .project-row-tree .project-quick-expand {
+    display: inline-flex;
+    flex-shrink: 0;
+  }
+
+  .project-row-tree .project-quick-command {
+    max-width: 140px;
+  }
 }
 
 .project-row-idle:hover {
