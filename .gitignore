@@ -38,4 +38,7 @@ promo-video
 
 # Local agent workspace data
 .workbuddy/
+.trae/
+.vscode/
+.claude/
 
