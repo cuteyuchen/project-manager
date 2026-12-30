@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, toRaw, useTemplateRef, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, toRaw, useTemplateRef, watch } from 'vue';
 import { useSettingsStore } from '../stores/settings';
 import { useProjectStore } from '../stores/project';
 import { useNodeStore } from '../stores/node';
@@ -29,7 +29,8 @@ import { normalizeUiSize } from '../utils/uiSize';
 import { isPortableMode, loadAppMode } from '../utils/appMode';
 import ShortcutRecorder from '../components/ShortcutRecorder.vue';
 import SettingsSectionNav from '../components/settings/SettingsSectionNav.vue';
-import McpSettings from '../components/settings/McpSettings.vue';
+
+const McpSettings = defineAsyncComponent(() => import('../components/settings/McpSettings.vue'));
 
 type ImportChoice = 'keep' | 'incoming';
 type ImportDiff = { key: string; label: string; current: string; incoming: string };

@@ -485,6 +485,7 @@ pub fn run() {
             mcp::mcp_attach,
             mcp::mcp_status,
             mcp::mcp_apply,
+            mcp::mcp_reset,
             mcp::mcp_client_config,
             mcp::mcp_respond,
             node_runtime::list_installed_node_runtimes,

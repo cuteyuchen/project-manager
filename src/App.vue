@@ -55,7 +55,13 @@ import { createLifecycleGuard, flushBeforeLifecycle } from './utils/lifecycle';
 import { buildPortableDownloadUrl } from './utils/updateChannel';
 import { isPortableMode, loadAppMode } from './utils/appMode';
 import { registerProjectTools } from './mcp/projectTools';
-import { attachMcp, pauseMcp, resumeMcp } from './mcp/native';
+
+type NativeMcpModule = typeof import('./mcp/native');
+let nativeMcpPromise: Promise<NativeMcpModule> | null = null;
+function loadNativeMcp(): Promise<NativeMcpModule> {
+  if (!nativeMcpPromise) nativeMcpPromise = import('./mcp/native');
+  return nativeMcpPromise;
+}
 
 const target = import.meta.env.VITE_TARGET;
 const isPlugin = target === 'utools' || target === 'ztools';
@@ -374,7 +380,9 @@ async function installDesktopUpdate(update: Update) {
         updateProgressPhase.value = progressState.phase;
       });
 
+      if (!isPlugin) await (await loadNativeMcp()).pauseMcp();
       if (!await waitForUpdateSave()) {
+        if (!isPlugin) (await loadNativeMcp()).resumeMcp();
         showUpdateProgress.value = false;
         await update.close();
         return;
@@ -385,6 +393,7 @@ async function installDesktopUpdate(update: Update) {
       await relaunch();
       return;
     } catch (error) {
+      if (!isPlugin) (await loadNativeMcp()).resumeMcp();
       showUpdateProgress.value = false;
       const action = await resolveUpdateFailure(error);
       if (action === 'retry') continue;
@@ -566,7 +575,7 @@ async function exitApp() {
   exiting = true;
 
   try {
-    if (!isPlugin) await pauseMcp();
+    if (!isPlugin) await (await loadNativeMcp()).pauseMcp();
     const flushResult = await flushBeforeLifecycle(
       flushPendingSave,
       () => runHistoryStore.flushStrict(),
@@ -578,7 +587,7 @@ async function exitApp() {
     await destroyTray();
     await api.exitApp();
   } finally {
-    if (!isPlugin) resumeMcp();
+    if (!isPlugin && nativeMcpPromise) (await nativeMcpPromise).resumeMcp();
     exiting = false;
     exitGuard.leave();
   }
@@ -761,7 +770,7 @@ onMounted(async () => {
   // MCP 冷启动不会触发 onPluginEnter，先注册，等配置和运行历史就绪再执行。
   if (isPlugin) registerProjectTools(window, ready);
   await ready;
-  if (!isPlugin) await attachMcp();
+  if (!isPlugin) await (await loadNativeMcp()).attachMcp();
   if (target === 'ztools') void nodeStore.loadRuntimes();
   else await nodeStore.loadRuntimes();
   loaded.value = true;

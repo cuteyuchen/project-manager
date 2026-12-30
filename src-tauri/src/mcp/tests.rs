@@ -23,6 +23,13 @@ fn config_is_private_and_invalid_data_fails_closed() {
     assert!(Config::load(&path).is_err());
     fs::write(&path, b"{").unwrap();
     assert!(Config::load(&path).is_err());
+    // Corrupted config can be recovered by writing a fresh disabled default with a new key.
+    let mut recovered = Config::default_disabled();
+    recovered.rotate().unwrap();
+    recovered.save(&path).unwrap();
+    let loaded = Config::load(&path).unwrap();
+    assert!(!loaded.options.enabled && loaded.options.read && !loaded.options.write);
+    assert_eq!(loaded.key, recovered.key);
 }
 
 #[test]

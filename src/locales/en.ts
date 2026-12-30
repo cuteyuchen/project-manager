@@ -7,6 +7,7 @@ export default {
     write: 'Allow changes', writeHint: 'Add, edit or unlist projects and configure commands. Commands are never run and files stay on disk.',
     client: 'Client configuration', secret: 'The copy includes your key. Paste only into a trusted client.',
     reset: 'Reset key', resetHint: 'The old key will stop working immediately. All clients will need new settings. Continue?',
+    resetConfig: 'Reset local config', resetConfigHint: 'Recreate the local MCP config file in disabled state with a new key. Continue?', configReset: 'Local MCP configuration reset',
     rotated: 'Key reset. Update your clients.', copy: 'Copy config', copied: 'Client configuration copied', copyFailed: 'Check the server and clipboard permissions.',
     errors: {
       bind: 'Cannot listen on this port. Check for conflicts or choose another port.', config: 'Cannot load or save the local MCP configuration. Check file permissions.',

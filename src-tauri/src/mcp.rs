@@ -11,7 +11,7 @@ use std::{
     io::ErrorKind,
     net::Ipv4Addr,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
 use tauri::{ipc::Channel, Manager, State, WebviewWindow};
 use tempfile::NamedTempFile;
@@ -33,6 +33,18 @@ struct Config {
 }
 
 impl Config {
+    fn default_disabled() -> Self {
+        Self {
+            options: Options {
+                enabled: false,
+                port: 36580,
+                read: true,
+                write: false,
+            },
+            key: String::new(),
+        }
+    }
+
     fn load(path: &Path) -> Result<Self, String> {
         match fs::read(path) {
             Ok(bytes) => {
@@ -46,15 +58,7 @@ impl Config {
                 }
                 Ok(config)
             }
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self {
-                options: Options {
-                    enabled: false,
-                    port: 36580,
-                    read: true,
-                    write: false,
-                },
-                key: String::new(),
-            }),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default_disabled()),
             Err(_) => Err("config".into()),
         }
     }
@@ -132,12 +136,16 @@ impl Drop for Controller {
     }
 }
 
+pub(super) fn lock_controller(mutex: &Mutex<Controller>) -> MutexGuard<'_, Controller> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[derive(Default)]
 pub(crate) struct Mcp(Arc<Mutex<Controller>>);
 
 impl Mcp {
     pub(crate) fn stop(&self) {
-        self.0.lock().unwrap().stop();
+        lock_controller(&self.0).stop();
     }
 
     // Called on Tauri's async runtime. Reserve a new socket before committing any changes.
@@ -197,7 +205,7 @@ pub(crate) async fn mcp_attach(
     channel: Channel<Request>,
 ) -> Result<Status, String> {
     let path = config_path(&window)?;
-    let mut current = state.inner().0.lock().unwrap();
+    let mut current = lock_controller(&state.inner().0);
     current.channel = Some(channel);
     current.pending = None;
     if current.config.is_none() {
@@ -210,7 +218,7 @@ pub(crate) async fn mcp_attach(
 #[tauri::command]
 pub(crate) fn mcp_status(window: WebviewWindow, state: State<'_, Mcp>) -> Result<Status, String> {
     main_only(&window)?;
-    let status = state.inner().0.lock().unwrap().status();
+    let status = lock_controller(&state.inner().0).status();
     status
 }
 
@@ -225,7 +233,7 @@ pub(crate) async fn mcp_apply(
     if options.port == 0 {
         return Err("port".into());
     }
-    let mut current = state.inner().0.lock().unwrap();
+    let mut current = lock_controller(&state.inner().0);
     let mut next = current.config.clone().ok_or("config")?;
     next.options = options;
     if rotate || next.key.is_empty() {
@@ -235,12 +243,24 @@ pub(crate) async fn mcp_apply(
 }
 
 #[tauri::command]
+pub(crate) async fn mcp_reset(
+    window: WebviewWindow,
+    state: State<'_, Mcp>,
+) -> Result<Status, String> {
+    let path = config_path(&window)?;
+    let mut next = Config::default_disabled();
+    next.rotate()?;
+    let mut current = lock_controller(&state.inner().0);
+    state.configure(&mut current, next, Some(&path))
+}
+
+#[tauri::command]
 pub(crate) fn mcp_client_config(
     window: WebviewWindow,
     state: State<'_, Mcp>,
 ) -> Result<String, String> {
     main_only(&window)?;
-    let current = state.inner().0.lock().unwrap();
+    let current = lock_controller(&state.inner().0);
     if !current.status()?.running {
         return Err("stopped".into());
     }
@@ -261,7 +281,7 @@ pub(crate) fn mcp_respond(
     reply: Reply,
 ) -> Result<(), String> {
     main_only(&window)?;
-    let mut current = state.inner().0.lock().unwrap();
+    let mut current = lock_controller(&state.inner().0);
     if current
         .pending
         .as_ref()

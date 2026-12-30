@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+新增桌面版、uTools 与 ZTools 三端 MCP / AI 工具集成，支持通过 AI 客户端管理项目、分组及快捷命令配置。([#8](https://github.com/cuteyuchen/project-manager/pull/8))
+
+### 新增
+
+- **三端 AI / MCP 项目管理工具**：桌面版、uTools 与 ZTools 共用 8 个管理工具（`project_list`、`project_get`、`project_add`、`project_update`、`project_remove`、`project_group`、`project_command`、`project_batch`），支持查询项目与可用编辑器、登记/更新/移出本地项目、管理分组、配置自定义命令与快捷按钮，以及最多 50 步的顺序批量操作。
+- **桌面版内置本地 MCP HTTP 服务**：设置页新增 MCP 服务面板（默认关闭），仅监听 `127.0.0.1` 回环地址，支持端口配置、Bearer 密钥轮换、查询/写入分权开关、一键复制客户端配置，以及本地配置文件损坏时的一键重置恢复。
+
+### 安全与优化
+
+- **安全边界与运行保护**：所有工具绝不执行命令、不安装依赖、不删除磁盘文件，且不返回备忘录、环境变量配置与自定义命令正文；变更路径、移除项目或修改/删除命令前自动校验运行中任务与未保存文档，含子项目时须显式传入 `cascade=true`；桌面端执行更新安装时自动暂停 MCP 服务。
+- **协议与构建兼容优化**：抽离三端共享的 MCP 工具 Schema 并补齐 `enum` 类型声明，兼容空字符串筛选与路径尾部分隔符规范化，并在插件构建中按需懒加载桌面端 MCP 模块。
+
+### 修复
+
+- 修复项目异步扫描完成后可能错写数据的问题，并统一 `project_command` 脚本列表返回口径与可见脚本设置保持一致。
+
 ## v1.11.2 - 2026-12-29
 
 聚焦 Windows 下 ZTools 插件外部打开修复、800px 窄屏布局适配以及项目列表、提交日历与端口占用的全面性能优化。([#7](https://github.com/cuteyuchen/project-manager/pull/7))

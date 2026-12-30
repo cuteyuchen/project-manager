@@ -7,6 +7,19 @@ import vm from 'node:vm';
 import { createPinia, setActivePinia } from 'pinia';
 import type { CustomCommand } from '../src/types.ts';
 import { handleMcp, type Permissions } from '../src/mcp/protocol.ts';
+import { getProjectCommandRunId } from '../src/utils/projectCommands.ts';
+
+// 单一来源校验：protocol.ts 不得引用 ztools/plugin.json（ZTools-plugins CI 中不存在 ztools/ 子目录），
+// 且 src/mcp/toolSchemas.json 与 utools/ztools manifest 的 tools 定义必须完全一致。
+const sharedSchemas = JSON.parse(readFileSync('src/mcp/toolSchemas.json', 'utf8')).tools;
+const protocolSource = readFileSync('src/mcp/protocol.ts', 'utf8');
+assert.ok(!protocolSource.includes('ztools/plugin.json'), 'protocol.ts 不应直接依赖 ztools/plugin.json');
+assert.deepEqual(JSON.parse(readFileSync('utools/plugin.json', 'utf8')).tools, sharedSchemas, 'utools/plugin.json tools 须与 toolSchemas.json 一致');
+assert.deepEqual(JSON.parse(readFileSync('ztools/plugin.json', 'utf8')).tools, sharedSchemas, 'ztools/plugin.json tools 须与 toolSchemas.json 一致');
+assert.equal(sharedSchemas.project_group.inputSchema.properties.action.type, 'string');
+assert.equal(sharedSchemas.project_command.inputSchema.properties.action.type, 'string');
+assert.equal(sharedSchemas.project_command.inputSchema.properties.quickCommands.items.properties.type.type, 'string');
+assert.equal(sharedSchemas.project_batch.inputSchema.properties.operations.items.properties.tool.type, 'string');
 
 for (const platform of ['utools', 'ztools'] as const) {
   const root = mkdtempSync(join(tmpdir(), 'project-manager-mcp-'));
@@ -119,10 +132,11 @@ for (const platform of ['utools', 'ztools'] as const) {
       assert.equal((await call('project_add', { path })).ok, false);
     }
     const [added, duplicate] = await Promise.all([
-      call('project_add', { path: web, groupId: group.id, tags: [' ui ', 'ui'], pinned: true }),
-      call('project_add', { path: web + '/' }),
+      call('project_add', { path: web + '/', groupId: group.id, tags: [' ui ', 'ui'], pinned: true }),
+      call('project_add', { path: web }),
     ]);
     assert.equal(added.name, 'web-app');
+    assert.equal(added.path, web, '应规范化去掉非根目录的尾部路径分隔符');
     assert.equal(added.pinned, true);
     assert.equal(duplicate.ok, false);
     const id = added.id;
@@ -147,13 +161,29 @@ for (const platform of ['utools', 'ztools'] as const) {
     const listed = await call('project_list', { query: '门户', groupId: group.id });
     assert.ok(Array.isArray(listed.projects));
     assert.deepEqual(listed.projects.map(p => p.id), [id]);
+    // 可选筛选字段传空串时视为未筛选，不报错。
+    const unfiltered = await call('project_list', { query: '', groupId: '   ' });
+    assert.equal((unfiltered.projects as unknown[]).length, 2);
     const result = await call('project_command', { id, action: 'add', name: '检查', command: 'npm run check' });
     const commandId = result.commandId;
     assert.ok(commandId);
+    // visibleScripts 与 list / setQuick 口径保持一致。
+    const webProject = store.projects.find(p => p.id === id)!;
+    webProject.scripts = ['dev', 'build'];
+    webProject.visibleScripts = ['dev'];
+    assert.deepEqual((await call('project_command', { id, action: 'list' })).scripts, ['dev']);
+    webProject.visibleScripts = undefined;
+    webProject.scripts = ['dev'];
     const custom = { type: 'custom', id: commandId };
     const dev = { type: 'script', id: 'dev' };
     assert.equal((await call('project_command', { id, action: 'setQuick', quickCommands: [custom, custom] })).ok, false);
     assert.deepEqual((await call('project_command', { id, action: 'setQuick', quickCommands: [custom, dev] })).quickCommands, [custom, dev]);
+    // 正在运行的自定义命令不允许直接修改或删除。
+    const runningCmdKey = getProjectCommandRunId(String(id), 'custom', String(commandId));
+    store.runningStatus[runningCmdKey] = true;
+    assert.match(String((await call('project_command', { id, action: 'update', commandId, command: 'npm run lint' })).error), /运行/);
+    assert.match(String((await call('project_command', { id, action: 'remove', commandId })).error), /运行/);
+    delete store.runningStatus[runningCmdKey];
     await call('project_command', { id, action: 'update', commandId, command: 'npm run lint' });
     assert.equal(saved().projects[0].customCommands.find((c: CustomCommand) => c.id === commandId).command, 'npm run lint');
     const detail = await call('project_get', { id });

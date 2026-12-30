@@ -60,7 +60,7 @@
             "inputSchema": {
                 "type": "object", "additionalProperties": false, "required": ["action"],
                 "properties": {
-                    "action": { "enum": ["list", "add", "rename", "remove"] },
+                    "action": { "type": "string", "enum": ["list", "add", "rename", "remove"] },
                     "id": { "type": "string" }, "name": { "type": "string" }
                 }
             }
@@ -71,13 +71,13 @@
                 "type": "object", "additionalProperties": false, "required": ["id", "action"],
                 "properties": {
                     "id": { "type": "string", "description": "项目 ID" },
-                    "action": { "enum": ["list", "add", "update", "remove", "setQuick"] },
+                    "action": { "type": "string", "enum": ["list", "add", "update", "remove", "setQuick"] },
                     "commandId": { "type": "string" }, "name": { "type": "string" }, "command": { "type": "string" },
                     "quickCommands": {
                         "type": "array", "maxItems": 3,
                         "items": {
                             "type": "object", "additionalProperties": false, "required": ["type", "id"],
-                            "properties": { "type": { "enum": ["script", "custom"] }, "id": { "type": "string" } }
+                            "properties": { "type": { "type": "string", "enum": ["script", "custom"] }, "id": { "type": "string" } }
                         }
                     }
                 }
@@ -93,7 +93,7 @@
                         "items": {
                             "type": "object", "additionalProperties": false, "required": ["tool", "arguments"],
                             "properties": {
-                                "tool": { "enum": ["project_add", "project_update", "project_remove", "project_group", "project_command"] },
+                                "tool": { "type": "string", "enum": ["project_add", "project_update", "project_remove", "project_group", "project_command"] },
                                 "arguments": { "type": "object" }
                             }
                         }

@@ -1,4 +1,4 @@
-import { tools } from '../../ztools/plugin.json';
+import { tools } from './toolSchemas.json';
 import { version } from '../../package.json';
 
 export type Permissions = { read: boolean; write: boolean };

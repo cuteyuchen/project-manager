@@ -4,7 +4,7 @@ import { useSettingsStore } from '../stores/settings';
 import { useWorkspaceEditorStore } from '../stores/workspaceEditor';
 import type { Project, ProjectGroup, ProjectQuickCommand } from '../types';
 import { flushPendingSave, getPersistenceState } from '../utils/persistence';
-import { buildJavaPresetCommands, isWindowsPlatform } from '../utils/projectCommands';
+import { buildJavaPresetCommands, getProjectCommandRunId, getRunnableProjectScripts, isWindowsPlatform } from '../utils/projectCommands';
 import { createProjectId } from '../utils/projectId';
 import { resolveProjectQuickCommands } from '../utils/projectQuickCommands';
 import { normalizeProjectTags } from '../utils/projectTags';
@@ -37,6 +37,13 @@ function text(value: unknown, field: string): string {
   return value.trim();
 }
 
+function optionalText(value: unknown, field: string): string | undefined {
+  if (value === undefined) return undefined;
+  check(typeof value === 'string' && !value.includes('\0'), `${field} 必须是字符串`);
+  const trimmed = value.trim();
+  return trimmed || undefined;
+}
+
 function projectById(value: unknown) {
   const id = text(value, 'id');
   const project = useProjectStore().projects.find(p => p.id === id);
@@ -51,7 +58,7 @@ function summary({ id, name, path, type, parentId, groupId, editorId, tags, favo
 
 function commands(project: Project) {
   return {
-    scripts: project.scripts?.slice() ?? [],
+    scripts: [...getRunnableProjectScripts(project)],
     customCommands: (project.customCommands ?? []).map(({ id, name, builtinId }) => ({ id, name, builtinId })),
     quickCommands: resolveProjectQuickCommands(project),
   };
@@ -59,8 +66,8 @@ function commands(project: Project) {
 
 function list(input: Input) {
   fields(input, ['query', 'groupId']);
-  const query = input.query === undefined ? '' : text(input.query, 'query').toLowerCase();
-  const group = input.groupId === undefined ? undefined : text(input.groupId, 'groupId');
+  const query = (optionalText(input.query, 'query') ?? '').toLowerCase();
+  const group = optionalText(input.groupId, 'groupId');
   const projects = useProjectStore().projects.filter(p => (!group || p.groupId === group)
     && (!query || p.name.toLowerCase().includes(query) || p.path.toLowerCase().includes(query)));
   const editors = (useSettingsStore().settings.editors ?? []).map(({ id, name }) => ({ id, name }));
@@ -81,14 +88,32 @@ function requireIdle(ids: string[]) {
   check(!useWorkspaceEditorStore().hasDirtyDocuments(ids), '项目存在未保存的文档');
 }
 
+function requireCommandIdle(projectId: string, commandId: string) {
+  const store = useProjectStore();
+  const commandKey = getProjectCommandRunId(projectId, 'custom', commandId);
+  const active = store.runningStatus[commandKey]
+    || Object.values(store.runSessions).some(
+      session => session.commandKey === commandKey && isRunSessionActive(session.status),
+    );
+  check(!active, '该命令正在运行，请先停止后再修改或删除');
+}
+
+function normalizeDirectoryPath(raw: string, windows: boolean): string {
+  if (windows) {
+    return /^[a-z]:[\\/]$/i.test(raw) ? raw : raw.replace(/[\\/]+$/, '');
+  }
+  return raw === '/' ? raw : raw.replace(/\/+$/, '');
+}
+
 async function directory(value: unknown) {
   const path = text(value, 'path');
   const windows = detectPathPlatform() === 'win32';
   check((windows ? /^[a-z]:[\\/]/i : /^\/(?!\/)/).test(path)
     && !/(^|[\\/])\.{1,2}([\\/]|$)/.test(path) && !/[\\/]{2}/.test(path), '请提供规范的本地绝对路径');
-  const stat = await api.workspaceStat(path, '').catch(() => null);
+  const normalized = normalizeDirectoryPath(path, windows);
+  const stat = await api.workspaceStat(normalized, '').catch(() => null);
   check(stat?.isDirectory, '目录不存在或不可访问');
-  return path;
+  return normalized;
 }
 
 function validateMove(project: Project, path: string) {
@@ -247,6 +272,7 @@ function configureCommands(input: Input) {
     const id = text(input.commandId, 'commandId');
     const existing = custom.find(c => c.id === id);
     check(existing && !existing.builtinId, '命令不存在或属于内置命令');
+    requireCommandIdle(p.id, id);
     if (action === 'remove') {
       fields(input, [...keys, 'commandId']);
       p.customCommands = custom.filter(c => c.id !== id);

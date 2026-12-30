@@ -1,4 +1,4 @@
-use super::{Controller, Reply, Request};
+use super::{lock_controller, Controller, Reply, Request};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     body::{Bytes, Incoming},
@@ -66,7 +66,7 @@ async fn handle(
 ) -> Result<HttpResponse, StatusCode> {
     let (parts, incoming) = request.into_parts();
     let state = state.upgrade().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    authorize(&state.lock().unwrap(), port, &parts.headers)?;
+    authorize(&lock_controller(&state), port, &parts.headers)?;
     if parts.uri.path_and_query().map(|v| v.as_str()) != Some("/mcp") {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -109,7 +109,7 @@ async fn handle(
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     let (sender, receiver) = oneshot::channel();
     let (channel, message) = {
-        let mut current = state.lock().unwrap();
+        let mut current = lock_controller(&state);
         authorize(&current, port, &parts.headers)?;
         let channel = current
             .channel

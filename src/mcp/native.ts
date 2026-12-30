@@ -31,6 +31,17 @@ export async function applyMcp(options: McpOptions, rotate = false) {
   }
 }
 
+export async function resetMcpConfig() {
+  try {
+    mcpStatus.value = await invoke<Status>('mcp_reset');
+    mcpError.value = '';
+    return true;
+  } catch (e) {
+    mcpError.value = e === 'random' ? e : 'config';
+    return false;
+  }
+}
+
 export async function attachMcp() {
   const tools = createProjectTools(Promise.resolve());
   const channel = new Channel<Message>();

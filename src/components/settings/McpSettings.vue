@@ -3,7 +3,7 @@ import { ref, watch, onActivated } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useI18n } from 'vue-i18n';
-import { applyMcp, mcpError, mcpStatus, refreshMcp, type McpOptions } from '../../mcp/native';
+import { applyMcp, mcpError, mcpStatus, refreshMcp, resetMcpConfig, type McpOptions } from '../../mcp/native';
 
 const { t } = useI18n();
 const busy = ref(false);
@@ -27,6 +27,20 @@ async function resetKey() {
     type: 'warning', confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel'),
   }).then(() => true, () => false);
   if (confirmed) await update({}, true);
+}
+
+async function resetConfig() {
+  if (busy.value) return;
+  const confirmed = await ElMessageBox.confirm(t('mcp.resetConfigHint'), t('mcp.resetConfig'), {
+    type: 'warning', confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel'),
+  }).then(() => true, () => false);
+  if (!confirmed) return;
+  busy.value = true;
+  try {
+    if (await resetMcpConfig()) ElMessage.success(t('mcp.configReset'));
+  } finally {
+    busy.value = false;
+  }
 }
 
 async function copyConfig() {
@@ -55,6 +69,9 @@ async function copyConfig() {
         <el-tag v-if="mcpStatus" :type="mcpStatus.running ? 'success' : 'info'">
           {{ t(mcpStatus.running ? 'mcp.running' : 'mcp.stopped') }}
         </el-tag>
+        <el-button v-if="!mcpStatus && mcpError === 'config'" type="warning" plain :disabled="busy" @click="resetConfig">
+          {{ t('mcp.resetConfig') }}
+        </el-button>
         <el-button text :disabled="busy" @click="refreshMcp">{{ t('common.refresh') }}</el-button>
         <el-switch v-if="mcpStatus" :aria-label="t('mcp.enable')" :model-value="mcpStatus.options.enabled"
           :disabled="busy" @change="update({ enabled: Boolean($event) })" />

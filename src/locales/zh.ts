@@ -7,6 +7,7 @@ export default {
     write: '允许写入', writeHint: '允许增改项目、从列表移除项目及修改命令。不会执行命令或删除磁盘文件。',
     client: '客户端配置', secret: '复制内容含密钥，请仅粘贴到可信客户端。',
     reset: '重置密钥', resetHint: '旧密钥将立即失效，所有客户端都需要更新配置。继续重置吗？',
+    resetConfig: '重置本地配置', resetConfigHint: '将重建默认关闭的本机 MCP 配置文件并生成新密钥，继续吗？', configReset: '本机 MCP 配置已重置',
     rotated: '密钥已重置，请更新客户端配置', copy: '复制配置', copied: '客户端配置已复制', copyFailed: '复制失败，请检查服务和剪贴板权限',
     errors: {
       bind: '无法监听所选端口，请检查占用或改用其他端口。', config: '无法读取或保存本机 MCP 配置，请检查文件及权限。',
