@@ -11,7 +11,8 @@ import { useI18n } from 'vue-i18n';
 import type { Project } from '../../types';
 import type { ProjectGitOverview } from '../../utils/projectGitOverview';
 import { compareProjectsByPinnedThenOrder } from '../../utils/projectTree';
-import { buildProjectSearchEntry, projectSearchEntryMatches } from '../../utils/projectSearch';
+import { useProjectStore } from '../../stores/project';
+import { projectSearchEntryMatches, projectSearchTerms } from '../../utils/projectSearch';
 import { formatProjectDisplayName } from '../../utils/projectDisplayName';
 
 const props = withDefaults(defineProps<{
@@ -36,9 +37,7 @@ const searchQuery = ref('');
 
 const projectById = computed(() => new Map(props.projects.map(project => [project.id, project])));
 
-const searchEntries = computed(() => new Map(
-  props.projects.map(project => [project.id, buildProjectSearchEntry(project)]),
-));
+const projectStore = useProjectStore();
 
 /**
  * 当前所在的一级项目：当前项目本身是子项目时沿 parentId 回溯到根。
@@ -97,12 +96,12 @@ const subtreeProjectIds = computed(() => {
 });
 
 const rows = computed(() => {
-  const query = searchQuery.value.trim();
-  if (!query) return rootProjects.value;
+  const terms = projectSearchTerms(searchQuery.value);
+  if (!terms.length) return rootProjects.value;
   return rootProjects.value.filter(project => (subtreeProjectIds.value.get(project.id) || [project.id])
     .some(id => {
-      const entry = searchEntries.value.get(id);
-      return entry ? projectSearchEntryMatches(entry, query) : false;
+      const entry = projectStore.searchIndex.get(id);
+      return !!entry && projectSearchEntryMatches(entry, terms);
     }));
 });
 

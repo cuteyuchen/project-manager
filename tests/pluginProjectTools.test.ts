@@ -169,10 +169,24 @@ for (const platform of ['utools', 'ztools'] as const) {
     assert.ok(commandId);
     // visibleScripts 与 list / setQuick 口径保持一致。
     const webProject = store.projects.find(p => p.id === id)!;
-    webProject.scripts = ['dev', 'build'];
+    webProject.scripts = ['dev', 'build:internal-only'];
     webProject.visibleScripts = ['dev'];
     assert.deepEqual((await call('project_command', { id, action: 'list' })).scripts, ['dev']);
+    const search = async (query: string, groupId?: string) => {
+      const response = await call('project_list', { query, groupId });
+      assert.equal(response.ok, true);
+      return (response.projects as { id: string }[]).map(p => p.id);
+    };
+    assert.deepEqual(await search('工作 MH ui DEV 检查'), [id]);
+    assert.deepEqual(await search('门户', 'missing'), []);
+    assert.deepEqual(await search('门户 build-internal-only'), []);
+    assert.deepEqual(await search('private memo'), []);
+    assert.deepEqual(await search('npm run check'), []);
+    await call('project_group', { action: 'rename', id: group.id, name: '沙盒示例' });
+    assert.deepEqual(await search('工作'), []);
+    assert.deepEqual(await search('SH menhu', String(group.id)), [id]);
     webProject.visibleScripts = undefined;
+    assert.deepEqual(await search('门户 build-internal-only'), [id]);
     webProject.scripts = ['dev'];
     const custom = { type: 'custom', id: commandId };
     const dev = { type: 'script', id: 'dev' };

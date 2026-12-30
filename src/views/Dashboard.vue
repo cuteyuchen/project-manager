@@ -40,7 +40,7 @@ import {
 } from '../utils/gitAutoFetch';
 import { notifyProjectFilesChanged } from '../utils/projectFilesChanged';
 import { countProjectHealth, hasEnvironmentIssue } from '../utils/projectHealth';
-import { buildProjectSearchEntry, projectSearchEntryMatches } from '../utils/projectSearch';
+import { projectSearchEntryMatches, projectSearchTerms } from '../utils/projectSearch';
 import {
     collapseAllProjects,
     collectAutoExpandedProjectIds,
@@ -413,19 +413,7 @@ const sortedProjects = computed(() => {
     return [...rootProjects.value].sort(compareProjectsByPinnedThenOrder);
 });
 
-const projectSearchIndex = computed(() => projectStore.projects.map(project => ({
-    project,
-    ...buildProjectSearchEntry(project),
-})));
-const projectSearchIndexById = computed(() => new Map(
-    projectSearchIndex.value.map(entry => [entry.project.id, entry]),
-));
-
-function matchesProjectSearch(project: Project): boolean {
-    const entry = projectSearchIndexById.value.get(project.id);
-    if (!entry) return false;
-    return projectSearchEntryMatches(entry, searchQuery.value);
-}
+const searchTerms = computed(() => projectSearchTerms(searchQuery.value));
 
 function matchesProjectFilter(project: Project): boolean {
     switch (activeQuickFilter.value) {
@@ -456,7 +444,9 @@ function matchesProjectFilter(project: Project): boolean {
 
     if (selectedGroupId.value && project.groupId !== selectedGroupId.value) return false;
     if (selectedTags.value.length > 0 && !projectMatchesSelectedTags(project, selectedTags.value)) return false;
-    return matchesProjectSearch(project);
+    if (!searchTerms.value.length) return true;
+    const entry = projectStore.searchIndex.get(project.id);
+    return !!entry && projectSearchEntryMatches(entry, searchTerms.value);
 }
 
 const treeConstraintActive = computed(() => Boolean(

@@ -8,6 +8,7 @@ import { buildJavaPresetCommands, getProjectCommandRunId, getRunnableProjectScri
 import { createProjectId } from '../utils/projectId';
 import { resolveProjectQuickCommands } from '../utils/projectQuickCommands';
 import { normalizeProjectTags } from '../utils/projectTags';
+import { projectSearchTerms, rankProjects } from '../utils/projectSearch';
 import { MAX_PROJECT_DEPTH, projectFolderName } from '../utils/projectTree';
 import { isRunSessionActive } from '../utils/runSession';
 import { detectPathPlatform, joinAbsolutePath, normalizeComparablePath, pathsEqual, relativePathUnder } from '../utils/workspacePath';
@@ -66,10 +67,11 @@ function commands(project: Project) {
 
 function list(input: Input) {
   fields(input, ['query', 'groupId']);
-  const query = (optionalText(input.query, 'query') ?? '').toLowerCase();
+  const query = optionalText(input.query, 'query');
   const group = optionalText(input.groupId, 'groupId');
-  const projects = useProjectStore().projects.filter(p => (!group || p.groupId === group)
-    && (!query || p.name.toLowerCase().includes(query) || p.path.toLowerCase().includes(query)));
+  const store = useProjectStore();
+  const candidates = group ? store.projects.filter(p => p.groupId === group) : store.projects;
+  const projects = query ? rankProjects(candidates, store.searchIndex, projectSearchTerms(query)) : candidates;
   const editors = (useSettingsStore().settings.editors ?? []).map(({ id, name }) => ({ id, name }));
   return { projects: projects.map(summary), editors };
 }

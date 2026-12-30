@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Project } from '../src/types.ts';
-import { buildProjectSearchEntry, projectSearchEntryMatches } from '../src/utils/projectSearch.ts';
+import { buildProjectSearchEntry, projectSearchEntryMatches, projectSearchTerms } from '../src/utils/projectSearch.ts';
 import { collectVisibleProjectIds } from '../src/utils/projectTreeView.ts';
 import { collectSubProjectRows, computeManualOrderAssignments } from '../src/utils/projectTree.ts';
 
@@ -25,17 +25,14 @@ const projects: Project[] = [
 ];
 
 /***********************项目搜索*********************/
-assert(projectSearchEntryMatches(buildProjectSearchEntry(projects[0]), '小流域'), '应支持搜索 root 项目名称');
-assert(projectSearchEntryMatches(buildProjectSearchEntry(projects[1]), 'backend'), '应支持搜索 child 项目名称');
-assert(projectSearchEntryMatches(buildProjectSearchEntry(projects[2]), 'frontend'), '应支持搜索 grandchild 项目名称');
-assert(projectSearchEntryMatches(buildProjectSearchEntry({
-  ...projects[0],
-  name: '前端服务',
-}), 'qd'), '应支持拼音首字母搜索');
-assert(projectSearchEntryMatches(buildProjectSearchEntry({
-  ...projects[0],
-  description: '内部管理后台',
-}), '管理后台'), '应支持搜索描述');
+function matches(project: Project, query: string) {
+  return projectSearchEntryMatches(buildProjectSearchEntry(project), projectSearchTerms(query));
+}
+assert(matches(projects[0], '小流域'), '应支持搜索 root 项目名称');
+assert(matches(projects[1], 'backend'), '应支持搜索 child 项目名称');
+assert(matches(projects[2], 'frontend'), '应支持搜索 grandchild 项目名称');
+assert(matches({ ...projects[0], name: '前端服务' }, 'qd'), '应支持拼音首字母搜索');
+assert(matches({ ...projects[0], description: '内部管理后台' }, '管理后台'), '应支持搜索描述');
 
 assert.deepEqual(
   [...collectVisibleProjectIds(projects, ['grandchild'])].sort(),

@@ -9,7 +9,7 @@
     "logo": "logo.png",
     "tools": {
         "project_list": {
-            "description": "查询项目摘要和可用编辑器，可按名称或路径、分组筛选。",
+            "description": "查询项目摘要和可用编辑器。query 支持空格分词、拼音和首字母，可跨名称、路径、分组、标签、描述、脚本名和命令名匹配所有词，按相关性排序。groupId 精确筛选分组。",
             "inputSchema": {
                 "type": "object",
                 "additionalProperties": false,
