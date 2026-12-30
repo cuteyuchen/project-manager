@@ -41,6 +41,8 @@ async fn assert_port_closed(port: u16) {
         loop {
             match tokio::net::TcpStream::connect(address).await {
                 Err(err) if err.kind() == ErrorKind::ConnectionRefused => return,
+                // A connection racing the close can be reset before the next one is refused.
+                Err(err) if err.kind() == ErrorKind::ConnectionReset => {}
                 Err(err) => panic!("unexpected error checking port {port}: {err}"),
                 Ok(stream) => drop(stream),
             }
