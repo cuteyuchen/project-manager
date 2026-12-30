@@ -90,12 +90,14 @@ async fn exercise_server() {
     let mut config = Config::load(&path).unwrap();
     config.rotate().unwrap();
     assert!(!apply(&config).unwrap().running);
-    let reserve = || Socket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let occupied = reserve();
-    config.options.port = reserve().local_addr().unwrap().port();
+    let occupied = Socket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    config.options.port = 0;
     config.options.enabled = true;
+    let started = apply(&config).unwrap();
+    assert!(started.running);
+    config.options = started.options;
     let port = config.options.port;
-    assert!(apply(&config).unwrap().running);
+    assert_ne!(port, 0);
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(3))
@@ -165,9 +167,13 @@ async fn exercise_server() {
         .await
         .unwrap();
     assert_eq!(result, json!({"jsonrpc":"2.0","id":7,"result":{}}));
-    config.options.port = occupied.local_addr().unwrap().port();
-    drop(occupied);
-    assert!(apply(&config).unwrap().running);
+    config.options.port = 0;
+    let switched = apply(&config).unwrap();
+    assert!(switched.running);
+    config.options = switched.options;
+    assert_ne!(config.options.port, port);
+    let saved = Config::load(&path).unwrap();
+    assert_eq!(saved.options.port, config.options.port);
     assert_port_closed(port).await;
     let new_url = format!("http://127.0.0.1:{}/mcp", config.options.port);
     let reply = client

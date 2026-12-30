@@ -144,7 +144,7 @@ impl Mcp {
     fn configure(
         &self,
         current: &mut Controller,
-        next: Config,
+        mut next: Config,
         save_to: Option<&Path>,
     ) -> Result<Status, String> {
         let replace = next.options.enabled
@@ -154,6 +154,10 @@ impl Mcp {
         let socket = if replace {
             let socket = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, next.options.port))
                 .map_err(|_| "bind")?;
+            // Keep the bound port when an internal caller requests an ephemeral listener.
+            if next.options.port == 0 {
+                next.options.port = socket.local_addr().map_err(|_| "bind")?.port();
+            }
             socket.set_nonblocking(true).map_err(|_| "bind")?;
             Some(TcpListener::from_std(socket).map_err(|_| "bind")?)
         } else {
