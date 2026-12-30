@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.12.0 - 2026-12-30
+
 新增桌面版、uTools 与 ZTools 三端 MCP / AI 工具集成，支持通过 AI 客户端管理项目、分组及快捷命令配置。([#8](https://github.com/cuteyuchen/project-manager/pull/8))
 
 ### 新增
