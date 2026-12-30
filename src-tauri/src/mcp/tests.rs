@@ -1,5 +1,5 @@
 use super::*;
-use std::net::TcpListener as Socket;
+use std::{net::TcpListener as Socket, time::Duration};
 use tauri::ipc::InvokeResponseBody;
 
 #[test]
@@ -32,6 +32,23 @@ fn loopback_transport_and_lifecycle() {
         .build()
         .unwrap()
         .block_on(exercise_server());
+}
+
+// Aborting the listener schedules cancellation. A single yield need not release the socket.
+async fn assert_port_closed(port: u16) {
+    let address = (Ipv4Addr::LOCALHOST, port);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match tokio::net::TcpStream::connect(address).await {
+                Err(err) if err.kind() == ErrorKind::ConnectionRefused => return,
+                Err(err) => panic!("unexpected error checking port {port}: {err}"),
+                Ok(stream) => drop(stream),
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("port {port} still accepts connections"));
 }
 
 async fn exercise_server() {
@@ -79,7 +96,7 @@ async fn exercise_server() {
     assert!(apply(&config).unwrap().running);
     let client = reqwest::Client::builder()
         .no_proxy()
-        .timeout(std::time::Duration::from_secs(3))
+        .timeout(Duration::from_secs(3))
         .build()
         .unwrap();
     let url = format!("http://127.0.0.1:{port}/mcp");
@@ -146,19 +163,24 @@ async fn exercise_server() {
         .await
         .unwrap();
     assert_eq!(result, json!({"jsonrpc":"2.0","id":7,"result":{}}));
-    config.options.port = reserve().local_addr().unwrap().port();
+    config.options.port = occupied.local_addr().unwrap().port();
+    drop(occupied);
     assert!(apply(&config).unwrap().running);
-    tokio::task::yield_now().await;
-    assert!(tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+    assert_port_closed(port).await;
+    let new_url = format!("http://127.0.0.1:{}/mcp", config.options.port);
+    let reply = client
+        .post(new_url)
+        .bearer_auth(&config.key)
+        .json(&json!({"jsonrpc":"2.0","id":8,"method":"ping"}))
+        .send()
         .await
-        .is_err());
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(reply, json!({"jsonrpc":"2.0","id":8,"result":{}}));
     server.stop();
-    tokio::task::yield_now().await;
-    assert!(
-        tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, config.options.port))
-            .await
-            .is_err()
-    );
+    assert_port_closed(config.options.port).await;
     assert!(Config::load(&path).unwrap().options.enabled);
     config.options.enabled = false;
     assert!(!apply(&config).unwrap().running);
