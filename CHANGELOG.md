@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.12.1 - 2026-12-30
+
 统一项目列表、快捷搜索、项目切换器、Node 管理页与 MCP `project_list` 的项目检索能力，全面支持跨字段多关键词、中文全拼/首字母、分组名、可见脚本与自定义命令名搜索。([#9](https://github.com/cuteyuchen/project-manager/issues/9), [#10](https://github.com/cuteyuchen/project-manager/pull/10))
 
 ### 新增与优化
