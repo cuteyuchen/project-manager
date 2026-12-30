@@ -1,4 +1,5 @@
 mod git;
+mod mcp;
 mod node_runtime;
 mod nvm;
 mod project;
@@ -423,6 +424,7 @@ fn exit_app(
     {
         return;
     }
+    app.state::<mcp::Mcp>().stop();
     runner::cleanup_processes(&state);
     git::cleanup_git_processes(&git_state);
     app.exit(0);
@@ -478,7 +480,13 @@ pub fn run() {
         .manage(node_runtime::NodeRuntimeState::new())
         .manage(git::GitOperationState::new())
         .manage(ExitState::default())
+        .manage(mcp::Mcp::default())
         .invoke_handler(tauri::generate_handler![
+            mcp::mcp_attach,
+            mcp::mcp_status,
+            mcp::mcp_apply,
+            mcp::mcp_client_config,
+            mcp::mcp_respond,
             node_runtime::list_installed_node_runtimes,
             node_runtime::list_available_node_releases,
             node_runtime::install_managed_node,
@@ -627,6 +635,7 @@ pub fn run() {
             {
                 return;
             }
+            app_handle.state::<mcp::Mcp>().stop();
             let state = app_handle.state::<runner::ProcessState>();
             let git_state = app_handle.state::<git::GitOperationState>();
             runner::cleanup_processes(&state);

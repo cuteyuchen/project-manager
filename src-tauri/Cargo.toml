@@ -42,6 +42,12 @@ zip = { version = "2.2", default-features = false, features = ["deflate"] }
 tar = "0.4"
 flate2 = "1"
 futures-util = "0.3"
+getrandom = "0.3"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+subtle = "2"
+tokio = { version = "1", features = ["net", "rt", "sync", "time"] }
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55.0"
 webview2-com = "0.38.2"

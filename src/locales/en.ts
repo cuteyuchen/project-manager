@@ -1,4 +1,18 @@
 export default {
+  mcp: {
+    title: 'MCP Server', enable: 'Enable local MCP server', running: 'Running', stopped: 'Stopped',
+    hint: 'Loopback only. Switches apply immediately and persist across launches. Quitting stops the server.',
+    port: 'Listening port', apply: 'Apply port',
+    read: 'Allow queries', readHint: 'Read project paths, details, groups and quick command settings.',
+    write: 'Allow changes', writeHint: 'Add, edit or unlist projects and configure commands. Commands are never run and files stay on disk.',
+    client: 'Client configuration', secret: 'The copy includes your key. Paste only into a trusted client.',
+    reset: 'Reset key', resetHint: 'The old key will stop working immediately. All clients will need new settings. Continue?',
+    rotated: 'Key reset. Update your clients.', copy: 'Copy config', copied: 'Client configuration copied', copyFailed: 'Check the server and clipboard permissions.',
+    errors: {
+      bind: 'Cannot listen on this port. Check for conflicts or choose another port.', config: 'Cannot load or save the local MCP configuration. Check file permissions.',
+      port: 'Enter a port from 1 to 65535.', random: 'Could not generate a key. Previous settings retained.', bridge: 'Client communication failed. Refresh server status.',
+    },
+  },
   common: {
     title: 'Project Manager',
     add: 'Add',

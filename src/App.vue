@@ -54,6 +54,8 @@ import { formatErrorDetails, getLatestCapturedError } from './utils/errorDetails
 import { createLifecycleGuard, flushBeforeLifecycle } from './utils/lifecycle';
 import { buildPortableDownloadUrl } from './utils/updateChannel';
 import { isPortableMode, loadAppMode } from './utils/appMode';
+import { registerProjectTools } from './mcp/projectTools';
+import { attachMcp, pauseMcp, resumeMcp } from './mcp/native';
 
 const target = import.meta.env.VITE_TARGET;
 const isPlugin = target === 'utools' || target === 'ztools';
@@ -564,6 +566,7 @@ async function exitApp() {
   exiting = true;
 
   try {
+    if (!isPlugin) await pauseMcp();
     const flushResult = await flushBeforeLifecycle(
       flushPendingSave,
       () => runHistoryStore.flushStrict(),
@@ -575,6 +578,7 @@ async function exitApp() {
     await destroyTray();
     await api.exitApp();
   } finally {
+    if (!isPlugin) resumeMcp();
     exiting = false;
     exitGuard.leave();
   }
@@ -727,6 +731,16 @@ async function setupCloseRequestedHandler() {
   });
 }
 
+async function loadProjectData() {
+  const loadResult = await loadData();
+  persistenceReadOnly.value = loadResult.state === 'read-only';
+  if (loadResult.state === 'read-only') {
+    lastPersistenceError.value = loadResult.error;
+    configDirectoryAvailable.value = await canOpenConfigDirectory().catch(() => false);
+  }
+  await runHistoryStore.load();
+}
+
 onMounted(async () => {
   unlistenPersistenceEvents = subscribePersistenceEvents(handlePersistenceEvent);
   if (!isPlugin) {
@@ -743,13 +757,11 @@ onMounted(async () => {
       console.error('Failed to setup native exit listener', error);
     }
   }
-  const loadResult = await loadData();
-  persistenceReadOnly.value = loadResult.state === 'read-only';
-  if (loadResult.state === 'read-only') {
-    lastPersistenceError.value = loadResult.error;
-    configDirectoryAvailable.value = await canOpenConfigDirectory().catch(() => false);
-  }
-  await runHistoryStore.load();
+  const ready = loadProjectData();
+  // MCP 冷启动不会触发 onPluginEnter，先注册，等配置和运行历史就绪再执行。
+  if (isPlugin) registerProjectTools(window, ready);
+  await ready;
+  if (!isPlugin) await attachMcp();
   if (target === 'ztools') void nodeStore.loadRuntimes();
   else await nodeStore.loadRuntimes();
   loaded.value = true;

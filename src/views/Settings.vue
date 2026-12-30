@@ -29,6 +29,7 @@ import { normalizeUiSize } from '../utils/uiSize';
 import { isPortableMode, loadAppMode } from '../utils/appMode';
 import ShortcutRecorder from '../components/ShortcutRecorder.vue';
 import SettingsSectionNav from '../components/settings/SettingsSectionNav.vue';
+import McpSettings from '../components/settings/McpSettings.vue';
 
 type ImportChoice = 'keep' | 'incoming';
 type ImportDiff = { key: string; label: string; current: string; incoming: string };
@@ -138,6 +139,7 @@ const settingsSectionItems = computed(() => {
     { id: 'terminals', label: t('settings.terminalManagement'), icon: 'i-mdi-console' },
     { id: 'updates', label: t('settings.update'), icon: 'i-mdi-update' },
     { id: 'backup', label: t('settings.dataBackup'), icon: 'i-mdi-database-sync-outline' },
+    ...(!isPlugin ? [{ id: 'mcp', label: t('mcp.title'), icon: 'i-mdi-lan-connect' }] : []),
     { id: 'git-ai', label: t('settings.gitAi'), icon: 'i-mdi-auto-fix' },
   ] as const;
   return items;
@@ -1761,6 +1763,14 @@ function describeAiTestError(error: any): string {
           </div>
           <el-button @click="importData">{{ t('settings.import') }}</el-button>
         </div>
+      </section>
+
+      <section v-if="!isPlugin" id="settings-mcp" data-settings-section="mcp" class="settings-section">
+        <div class="settings-section-title">
+          <div class="i-mdi-lan-connect settings-section-icon" />
+          {{ t('mcp.title') }}
+        </div>
+        <McpSettings />
       </section>
 
       <section id="settings-git-ai" data-settings-section="git-ai" class="settings-section">
