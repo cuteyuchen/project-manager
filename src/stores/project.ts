@@ -21,6 +21,7 @@ import { resolveNodePathFromVersion, resolveProjectNodePath, resolveProjectRunti
 import { normalizeNodeVersion, projectNodeVersionHint } from '../utils/nvm';
 import { scanFrontendEnvProject } from '../utils/frontendEnvSwitcher';
 import { normalizeProjectTags } from '../utils/projectTags';
+import { buildProjectSearchIndex } from '../utils/projectSearch';
 import { createProjectId } from '../utils/projectId';
 import { flattenImportNodeTree } from '../utils/importProjectTree';
 import { MAX_PROJECT_DEPTH, normalizeProjectPath, assignSortOrders, aggregateRunningSubtreeCount, compareProjectsByPinnedThenOrder, computeManualOrderAssignments } from '../utils/projectTree';
@@ -36,6 +37,7 @@ import { ElMessage } from 'element-plus';
 export const useProjectStore = defineStore('project', () => {
   const projects = ref<Project[]>([]);
   const projectGroups = ref<ProjectGroup[]>([]);
+  const searchIndex = computed(() => buildProjectSearchIndex(projects.value, projectGroups.value));
   const runningStatus = ref<Record<string, boolean>>({});
   const runningProjectCount = ref<Record<string, number>>({});
   const logs = ref<Record<string, string[]>>({});
@@ -1316,6 +1318,7 @@ export const useProjectStore = defineStore('project', () => {
   return {
     projects,
     projectGroups,
+    searchIndex,
     runningStatus,
     runningProjectCount,
     runningSubtreeCount,

@@ -3,7 +3,9 @@ import { ref, computed, watch, onMounted, nextTick, useTemplateRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useProjectStore } from '../stores/project';
 import { useUsageStore } from '../stores/usage';
-import { pinyin } from 'pinyin-pro';
+import { getRunnableProjectScripts } from '../utils/projectCommands';
+import type { Project } from '../types';
+import { compactSearchText, projectSearchTerms, quickCommandScore, rankProjects } from '../utils/projectSearch';
 import { useOverlayZIndex } from '../composables/useOverlayZIndex';
 
 const props = withDefaults(defineProps<{
@@ -27,7 +29,7 @@ interface SearchResult {
   icon: string;
   iconColor: string;
   /** 关联的项目 ID（用于项目/脚本跳转） */
-  projectId?: string;
+  projectId: string;
 }
 
 const emit = defineEmits<{
@@ -46,110 +48,52 @@ const searchInputRef = useTemplateRef<HTMLInputElement>('searchInputRef');
 /***********************浮层层级*********************/
 const overlayZIndex = useOverlayZIndex(() => !props.standalone);
 
-/***********************拼音搜索工具*********************/
-function buildPinyinSearchText(text: string): string {
-    if (!text) return '';
-    const syllables = pinyin(text, { toneType: 'none', type: 'array' }) as string[];
-    const full = syllables.join('');
-    const initials = syllables.map(s => s[0] || '').join('');
-    return `${full} ${initials}`.toLowerCase();
-}
-
-const pinyinCache = new Map<string, string>();
-
-function getCachedPinyin(text: string) {
-    if (!text) return '';
-    const cached = pinyinCache.get(text);
-    if (cached) return cached;
-    const next = buildPinyinSearchText(text);
-    pinyinCache.set(text, next);
-    return next;
-}
-
-/***********************构建搜索条目*********************/
-/**
- * 计算项目与查询的匹配优先级：数字越小越靠前。
- * 名称匹配 > 路径匹配 > 其他（描述/标签/拼音）匹配；不匹配返回 null。
- */
-function scoreProjectMatch(project: { name: string; path: string; description?: string; tags?: string[] }, query: string, compactQuery: string): number | null {
-    const name = project.name.toLowerCase();
-    const path = project.path.toLowerCase();
-    if (name.includes(query)) return 0;
-    if (path.includes(query)) return 1;
-    const desc = (project.description || '').toLowerCase();
-    const tags = (project.tags || []).join(' ').toLowerCase();
-    const namePinyin = getCachedPinyin(project.name);
-    if (desc.includes(query) || tags.includes(query) || namePinyin.includes(compactQuery)) return 2;
-    return null;
-}
-
-function buildProjectResults(query: string, compactQuery: string): SearchResult[] {
-    return projectStore.projects
-        .map(project => ({ project, score: scoreProjectMatch(project, query, compactQuery) }))
-        .filter((entry): entry is { project: typeof entry.project; score: number } => entry.score !== null)
-        .sort((a, b) => a.score - b.score)
-        .map(({ project }) => ({
-            type: 'project' as SearchResultType,
-            id: `project-${project.id}`,
-            name: project.name,
-            subtitle: project.path,
-            icon: project.type === 'node' ? 'i-mdi-nodejs' : 'i-mdi-folder-outline',
-            iconColor: project.type === 'node' ? 'text-emerald-500' : 'text-slate-400',
-            projectId: project.id,
-        }));
-}
-
-function buildScriptResults(query: string, compactQuery: string): SearchResult[] {
-    const results: SearchResult[] = [];
+// 命令正文只在快速搜索窗口打开时建立本地索引，不加入项目列表和 MCP 的搜索范围。
+const commandItems = computed(() => {
+    const items: { item: SearchResult; body: string }[] = [];
     for (const project of projectStore.projects) {
-        const scripts = project.scripts || [];
-        const commands = project.customCommands || [];
-        for (const script of scripts) {
-            const s = script.toLowerCase();
-            const sPinyin = getCachedPinyin(script);
-            if (s.includes(query) || sPinyin.includes(compactQuery)) {
-                results.push({
-                    type: 'script',
-                    id: `script-${project.id}-${script}`,
-                    name: script,
-                    subtitle: `${project.name} · npm run ${script}`,
-                    icon: 'i-mdi-play-circle-outline',
-                    iconColor: 'text-amber-500',
-                    projectId: project.id,
-                });
-            }
+        for (const script of getRunnableProjectScripts(project)) {
+            items.push({ body: '', item: {
+                type: 'script', id: `script-${project.id}-${script}`, name: script,
+                subtitle: `${project.name} · npm run ${script}`,
+                icon: 'i-mdi-play-circle-outline', iconColor: 'text-amber-500', projectId: project.id,
+            } });
         }
-        for (const cmd of commands) {
-            const cn = cmd.name.toLowerCase();
-            const cc = cmd.command.toLowerCase();
-            const cnPinyin = getCachedPinyin(cmd.name);
-            if (cn.includes(query) || cc.includes(query) || cnPinyin.includes(compactQuery)) {
-                results.push({
-                    type: 'script',
-                    id: `cmd-${project.id}-${cmd.id}`,
-                    name: cmd.name,
-                    subtitle: `${project.name} · ${cmd.command}`,
-                    icon: 'i-mdi-console',
-                    iconColor: 'text-amber-500',
-                    projectId: project.id,
-                });
-            }
+        for (const cmd of project.customCommands ?? []) {
+            items.push({ body: compactSearchText(cmd.command), item: {
+                type: 'script', id: `cmd-${project.id}-${cmd.id}`, name: cmd.name,
+                subtitle: `${project.name} · ${cmd.command}`,
+                icon: 'i-mdi-console', iconColor: 'text-amber-500', projectId: project.id,
+            } });
         }
     }
-    return results;
+    return items;
+});
+
+function projectResult(project: Project): SearchResult {
+    return {
+        type: 'project', id: `project-${project.id}`, name: project.name, subtitle: project.path,
+        icon: project.type === 'node' ? 'i-mdi-nodejs' : 'i-mdi-folder-outline',
+        iconColor: project.type === 'node' ? 'text-emerald-500' : 'text-slate-400',
+        projectId: project.id,
+    };
 }
 
-/***********************搜索结果计算*********************/
 const searchResults = computed(() => {
-    const query = searchQuery.value.trim().toLowerCase();
-    const compactQuery = query.replace(/\s+/g, '');
-
-    if (!query) return [];
-
-    const projects = buildProjectResults(query, compactQuery);
-    const scripts = buildScriptResults(query, compactQuery);
-
-    return [...projects, ...scripts];
+    const terms = projectSearchTerms(searchQuery.value);
+    if (!terms.length) return [];
+    const index = projectStore.searchIndex;
+    const results = rankProjects(projectStore.projects, index, terms).map(projectResult);
+    const commands: { item: SearchResult; score: number }[] = [];
+    for (const { item, body } of commandItems.value) {
+        const entry = index.get(item.projectId);
+        if (!entry) continue;
+        const score = quickCommandScore(entry, terms, item.name, body);
+        if (score !== Infinity) commands.push({ item, score });
+    }
+    commands.sort((a, b) => a.score - b.score);
+    for (const { item } of commands) results.push(item);
+    return results;
 });
 
 /***********************默认结果（无搜索时）*********************/
@@ -161,29 +105,8 @@ const defaultResults = computed(() => {
         .sort((a, b) => (weights[b.id] ?? 0) - (weights[a.id] ?? 0))
         .slice(0, 10);
 
-    const items: SearchResult[] = [];
-    for (const p of pinned) {
-        items.push({
-            type: 'project',
-            id: `project-${p.id}`,
-            name: p.name,
-            subtitle: p.path,
-            icon: p.type === 'node' ? 'i-mdi-nodejs' : 'i-mdi-folder-outline',
-            iconColor: p.type === 'node' ? 'text-emerald-500' : 'text-slate-400',
-            projectId: p.id,
-        });
-    }
-    for (const p of recent) {
-        items.push({
-            type: 'project',
-            id: `project-${p.id}`,
-            name: p.name,
-            subtitle: p.path,
-            icon: p.type === 'node' ? 'i-mdi-nodejs' : 'i-mdi-folder-outline',
-            iconColor: p.type === 'node' ? 'text-emerald-500' : 'text-slate-400',
-            projectId: p.id,
-        });
-    }
+    const items = pinned.map(projectResult);
+    for (const project of recent) items.push(projectResult(project));
     return { pinned, recent, items };
 });
 
@@ -222,12 +145,10 @@ function handleKeydown(event: KeyboardEvent) {
 function selectItem(item: SearchResult) {
     switch (item.type) {
         case 'project':
-            if (item.projectId) emit('select', item.projectId);
+            emit('select', item.projectId);
             break;
         case 'script':
-            if (item.projectId) {
-                emit('selectScript', item.projectId, item.name);
-            }
+            emit('selectScript', item.projectId, item.name);
             break;
     }
 }
