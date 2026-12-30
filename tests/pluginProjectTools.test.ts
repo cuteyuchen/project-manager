@@ -185,9 +185,23 @@ for (const platform of ['utools', 'ztools'] as const) {
     await call('project_group', { action: 'rename', id: group.id, name: '沙盒示例' });
     assert.deepEqual(await search('工作'), []);
     assert.deepEqual(await search('SH menhu', String(group.id)), [id]);
-    webProject.visibleScripts = undefined;
+    assert.deepEqual(await search('沙盒 - 门户'), [id]);
+    assert.deepEqual(await search('启动服务'), [child.id]);
+    assert.deepEqual(await search('qdfw'), [child.id]);
+    assert.deepEqual(await search('java_run'), []);
+    await call('project_update', { id, description: '绿色：能源门户' });
+    assert.deepEqual(await search('lvse'), [id]);
+    assert.deepEqual(await search('绿色能源'), [id]);
+    const updatedWebProject = store.projects.find(p => p.id === id)!;
+    updatedWebProject.frontendEnvGroups = [{
+      id: 'env-1', name: 'prod', filePath: '.env.prod',
+      entries: [{ key: 'MCP_SECRET_ENV_KEY', value: 'hidden' }],
+    }];
+    assert.deepEqual(await search('MCP_SECRET_ENV_KEY'), []);
+    updatedWebProject.frontendEnvGroups = undefined;
+    updatedWebProject.visibleScripts = undefined;
     assert.deepEqual(await search('门户 build-internal-only'), [id]);
-    webProject.scripts = ['dev'];
+    updatedWebProject.scripts = ['dev'];
     const custom = { type: 'custom', id: commandId };
     const dev = { type: 'script', id: 'dev' };
     assert.equal((await call('project_command', { id, action: 'setQuick', quickCommands: [custom, custom] })).ok, false);

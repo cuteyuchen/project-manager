@@ -136,7 +136,7 @@ impl Drop for Controller {
     }
 }
 
-pub(super) fn lock_controller(mutex: &Mutex<Controller>) -> MutexGuard<'_, Controller> {
+fn lock_controller(mutex: &Mutex<Controller>) -> MutexGuard<'_, Controller> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 

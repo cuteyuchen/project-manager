@@ -12,6 +12,7 @@ import { groupNodeRuntimesByVersion, type NodeRuntimeGroup } from '../utils/node
 import { resolveRuntimeListModeChange, type NodeRuntimeListMode } from '../utils/nodeRuntimeLayout.ts';
 import { createFrameScheduler } from '../utils/frameScheduler.ts';
 import { getProjectsUsingRuntime, type ProjectRuntimeUsage, type RuntimeUsageReason } from '../utils/nodeRuntimeUsage';
+import { projectSearchEntryMatches, projectSearchTerms } from '../utils/projectSearch';
 import AddNodeModal from '../components/AddNodeModal.vue';
 import InstallNodeModal from '../components/InstallNodeModal.vue';
 
@@ -442,18 +443,23 @@ function showCanonicalUsage(canonical: CanonicalNodeRuntime): void {
   showUsageDialog.value = true;
 }
 
-const selectedUsageEntries = computed<ProjectRuntimeUsage[]>(() => {
-  const usages = selectedUsageCanonical.value
+const baseUsageEntries = computed<ProjectRuntimeUsage[]>(() => (
+  selectedUsageCanonical.value
     ? canonicalRuntimeUsages(selectedUsageCanonical.value)
     : selectedUsageGroup.value
     ? groupUsageEntries(selectedUsageGroup.value)
     : selectedUsageRuntime.value
       ? runtimeUsages(selectedUsageRuntime.value)
-      : [];
-  const query = usageSearchQuery.value.trim().toLowerCase();
-  return usages.filter(({ project }) => {
-    if (!query) return true;
-    return `${project.name} ${project.path}`.toLowerCase().includes(query);
+      : []
+));
+
+const selectedUsageEntries = computed<ProjectRuntimeUsage[]>(() => {
+  const terms = projectSearchTerms(usageSearchQuery.value);
+  if (!terms.length) return baseUsageEntries.value;
+  const index = projectStore.searchIndex;
+  return baseUsageEntries.value.filter(({ project }) => {
+    const entry = index.get(project.id);
+    return !!entry && projectSearchEntryMatches(entry, terms);
   });
 });
 

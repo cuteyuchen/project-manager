@@ -3,7 +3,11 @@ import { ref, computed, watch, onMounted, nextTick, useTemplateRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useProjectStore } from '../stores/project';
 import { useUsageStore } from '../stores/usage';
-import { getRunnableProjectScripts } from '../utils/projectCommands';
+import {
+    getCustomCommandDisplayName,
+    getProjectCommandKey,
+    getRunnableProjectScripts,
+} from '../utils/projectCommands';
 import type { Project } from '../types';
 import { compactSearchText, projectSearchTerms, quickCommandScore, rankProjects } from '../utils/projectSearch';
 import { useOverlayZIndex } from '../composables/useOverlayZIndex';
@@ -28,6 +32,8 @@ interface SearchResult {
   subtitle: string;
   icon: string;
   iconColor: string;
+  /** 所属分组名称（用于项目结果展示） */
+  groupName?: string;
   /** 关联的项目 ID（用于项目/脚本跳转） */
   projectId: string;
 }
@@ -48,33 +54,51 @@ const searchInputRef = useTemplateRef<HTMLInputElement>('searchInputRef');
 /***********************浮层层级*********************/
 const overlayZIndex = useOverlayZIndex(() => !props.standalone);
 
+const groupNameById = computed(() => new Map(projectStore.projectGroups.map(group => [group.id, group.name])));
+
 // 命令正文只在快速搜索窗口打开时建立本地索引，不加入项目列表和 MCP 的搜索范围。
 const commandItems = computed(() => {
-    const items: { item: SearchResult; body: string }[] = [];
+    const items: { item: SearchResult; commandKey: string; body: string }[] = [];
     for (const project of projectStore.projects) {
+        const packageManager = project.packageManager || 'npm';
         for (const script of getRunnableProjectScripts(project)) {
-            items.push({ body: '', item: {
-                type: 'script', id: `script-${project.id}-${script}`, name: script,
-                subtitle: `${project.name} · npm run ${script}`,
-                icon: 'i-mdi-play-circle-outline', iconColor: 'text-amber-500', projectId: project.id,
-            } });
+            items.push({
+                commandKey: getProjectCommandKey('script', script),
+                body: '',
+                item: {
+                    type: 'script', id: `script-${project.id}-${script}`, name: script,
+                    subtitle: `${project.name} · ${packageManager} run ${script}`,
+                    icon: 'i-mdi-play-circle-outline', iconColor: 'text-amber-500', projectId: project.id,
+                },
+            });
         }
         for (const cmd of project.customCommands ?? []) {
-            items.push({ body: compactSearchText(cmd.command), item: {
-                type: 'script', id: `cmd-${project.id}-${cmd.id}`, name: cmd.name,
-                subtitle: `${project.name} · ${cmd.command}`,
-                icon: 'i-mdi-console', iconColor: 'text-amber-500', projectId: project.id,
-            } });
+            items.push({
+                commandKey: getProjectCommandKey('custom', cmd.id),
+                body: compactSearchText(cmd.command),
+                item: {
+                    type: 'script', id: `cmd-${project.id}-${cmd.id}`, name: getCustomCommandDisplayName(cmd, t),
+                    subtitle: `${project.name} · ${cmd.command}`,
+                    icon: 'i-mdi-console', iconColor: 'text-amber-500', projectId: project.id,
+                },
+            });
         }
     }
     return items;
 });
 
+function projectIconMeta(project: Pick<Project, 'type'>): { icon: string; iconColor: string } {
+    if (project.type === 'node') return { icon: 'i-mdi-nodejs', iconColor: 'text-emerald-500' };
+    if (project.type === 'java') return { icon: 'i-mdi-language-java', iconColor: 'text-orange-500' };
+    return { icon: 'i-mdi-folder-outline', iconColor: 'text-slate-400' };
+}
+
 function projectResult(project: Project): SearchResult {
+    const { icon, iconColor } = projectIconMeta(project);
     return {
         type: 'project', id: `project-${project.id}`, name: project.name, subtitle: project.path,
-        icon: project.type === 'node' ? 'i-mdi-nodejs' : 'i-mdi-folder-outline',
-        iconColor: project.type === 'node' ? 'text-emerald-500' : 'text-slate-400',
+        icon, iconColor,
+        groupName: project.groupId ? groupNameById.value.get(project.groupId) : undefined,
         projectId: project.id,
     };
 }
@@ -85,10 +109,10 @@ const searchResults = computed(() => {
     const index = projectStore.searchIndex;
     const results = rankProjects(projectStore.projects, index, terms).map(projectResult);
     const commands: { item: SearchResult; score: number }[] = [];
-    for (const { item, body } of commandItems.value) {
+    for (const { item, commandKey, body } of commandItems.value) {
         const entry = index.get(item.projectId);
         if (!entry) continue;
-        const score = quickCommandScore(entry, terms, item.name, body);
+        const score = quickCommandScore(entry, terms, commandKey, body);
         if (score !== Infinity) commands.push({ item, score });
     }
     commands.sort((a, b) => a.score - b.score);
@@ -248,8 +272,11 @@ function getTypeLabel(type: SearchResultType): string {
                             <div :class="[item.icon, item.iconColor]" class="text-base" />
                         </div>
                         <div class="quick-search-item-content">
-                            <div class="flex items-center gap-1.5">
+                            <div class="flex items-center gap-1.5 min-w-0">
                                 <div class="quick-search-item-name">{{ item.name }}</div>
+                                <span v-if="item.type === 'project' && item.groupName" class="quick-search-tag" :title="item.groupName">
+                                    {{ item.groupName }}
+                                </span>
                                 <span v-if="item.type !== 'project'" class="quick-search-tag">
                                     {{ getTypeLabel(item.type) }}
                                 </span>
@@ -284,7 +311,12 @@ function getTypeLabel(type: SearchResultType): string {
                                     <div :class="[item.icon, item.iconColor]" class="text-base" />
                                 </div>
                                 <div class="quick-search-item-content">
-                                    <div class="quick-search-item-name">{{ item.name }}</div>
+                                    <div class="flex items-center gap-1.5 min-w-0">
+                                        <div class="quick-search-item-name">{{ item.name }}</div>
+                                        <span v-if="item.groupName" class="quick-search-tag" :title="item.groupName">
+                                            {{ item.groupName }}
+                                        </span>
+                                    </div>
                                     <div class="quick-search-item-path">{{ item.subtitle }}</div>
                                 </div>
                             </div>
@@ -311,7 +343,12 @@ function getTypeLabel(type: SearchResultType): string {
                                     <div :class="[item.icon, item.iconColor]" class="text-base" />
                                 </div>
                                 <div class="quick-search-item-content">
-                                    <div class="quick-search-item-name">{{ item.name }}</div>
+                                    <div class="flex items-center gap-1.5 min-w-0">
+                                        <div class="quick-search-item-name">{{ item.name }}</div>
+                                        <span v-if="item.groupName" class="quick-search-tag" :title="item.groupName">
+                                            {{ item.groupName }}
+                                        </span>
+                                    </div>
                                     <div class="quick-search-item-path">{{ item.subtitle }}</div>
                                 </div>
                             </div>
@@ -536,12 +573,17 @@ function getTypeLabel(type: SearchResultType): string {
 }
 
 .quick-search-tag {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
+  flex-shrink: 0;
+  max-width: 140px;
   padding: 1px 6px;
   border-radius: 4px;
   font-size: var(--app-font-caption);
   font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   background: var(--app-primary-soft);
   color: var(--app-primary);
 }
