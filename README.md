@@ -136,6 +136,52 @@
 
 ![设置页面](docs/images/settings.png)
 
+### 9. MCP 项目管理
+
+独立桌面版、便携版和两个插件版都提供下列 8 个工具。连接时请保持相应应用运行。
+
+**桌面安装版和便携版**
+
+1. 打开「设置 → MCP 服务」。服务默认关闭，启用后默认仅允许查询。服务只监听 `127.0.0.1`，默认地址为 `http://127.0.0.1:36580/mcp`。端口被占用时可更换端口并选择「应用端口」。
+2. 点击「复制配置」，将包含 Bearer 密钥的配置粘贴到可信的 Streamable HTTP 客户端。不要公开剪贴板内容。重置密钥或更改端口后请更新客户端配置。
+3. 按需打开「允许写入」。关闭查询后，写入结果只返回操作回执。两项权限都关闭时，不提供任何项目工具。调整权限后请刷新客户端的工具列表。
+
+开关立即生效，重启后沿用。最小化到托盘时服务继续运行，退出应用时停止。服务配置与密钥保存在本机用户的应用数据目录下的 `mcp/server.json`，请保护此文件。常规项目导入、导出不包含它。
+
+**插件版**
+
+- [uTools](https://www.u-tools.cn/docs/development/mcp.html) 在「设置 → AI 设置 → MCP 服务」中开启服务。
+- [ZTools](https://ztoolscenter.github.io/ZTools-doc/plugin-api.html) 在「设置 → MCP 服务」中开启服务并允许「项目管理器」。
+
+使用对应宿主提供的地址和认证信息连接可信客户端，通过 `tools/list` 获取实际工具名。旧版宿主没有 `registerTool` 时仍可使用原界面。
+
+| 插件工具名（不含宿主前缀） | 用法 |
+| --- | --- |
+| `project_list` | 按 `query`（名称或路径）、`groupId` 筛选，返回项目摘要与可用编辑器 ID |
+| `project_get` | 按 `id` 查询项目详情、子项目 ID 和命令配置 |
+| `project_add` | 传入已有目录的绝对 `path`，可指定 `name`、`description`、`tags`、`groupId`、`parentId`、`editorId`、`favorite`、`pinned` |
+| `project_update` | 传入 `id` 和要更新的字段。标签整体替换，关联 ID 传 `null` 可解除关联。更改路径会调整目录内的后代项目引用，不移动文件 |
+| `project_remove` | 仅从列表移除，有子项目时须先核对范围并显式传 `cascade: true`。移除和改路径均会检查运行任务及未保存文档 |
+| `project_group` | `action` 可选 `list`、`add`、`rename`、`remove`。删除分组保留项目 |
+| `project_command` | 指定项目 `id`，使用 `list`、`add`、`update`、`remove` 管理自定义命令，使用 `setQuick` 配置最多三个快捷按钮 |
+| `project_batch` | `operations` 为 1–50 个 `{ "tool": "project_add", "arguments": { "path": "/work/web" } }` 形式的操作，使用不带前缀的工具名，支持添加、编辑、移除、分组和命令配置 |
+
+例如依次调用 `project_add`、`project_command` 和 `project_command`，将示例 ID 换成上一步返回的 `id`、`commandId`。
+
+```json
+{ "path": "D:\\work\\web", "name": "Web", "tags": ["前端"] }
+```
+```json
+{ "id": "项目 ID", "action": "add", "name": "检查", "command": "npm run check" }
+```
+```json
+{ "id": "项目 ID", "action": "setQuick", "quickCommands": [{ "type": "custom", "id": "命令 ID" }] }
+```
+
+客户端应检查返回的 `ok` 和 `error`。批量操作按顺序逐项保存，首次失败即停止，`failedIndex` 从 0 开始，`results` 保留此前成功的结果。若提示保存失败，内存中的更改可能尚未落盘，请先检查插件中的保存状态再重试。
+
+允许插件接入 MCP 后，客户端可读取本地项目路径并修改项目和命令配置。工具不执行命令，不返回命令正文、备忘录、环境配置或服务密钥。运行 AI 配置的命令前请先检查内容。
+
 ---
 
 ## 功能概览

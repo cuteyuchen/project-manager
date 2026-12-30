@@ -1138,18 +1138,14 @@ export const useProjectStore = defineStore('project', () => {
   /***********************前端环境扫描*********************/
 
   async function scanFrontendEnvForProject(projectId: string) {
-    const index = projects.value.findIndex((p) => p.id === projectId);
-    if (index === -1) {
-      return [];
-    }
-
-    const project = projects.value[index];
-    const groups = await scanFrontendEnvProject(project.path, api);
-    projects.value[index] = {
-      ...project,
-      frontendEnvGroups: groups,
-      frontendEnvScannedAt: Date.now(),
-    };
+    const path = projects.value.find(p => p.id === projectId)?.path;
+    if (!path) return [];
+    const groups = await scanFrontendEnvProject(path, api);
+    // 扫描期间可能批量插入、编辑或移除项目，不能沿用旧下标或覆盖新字段。
+    const current = projects.value.find(p => p.id === projectId && p.path === path);
+    if (!current) return [];
+    current.frontendEnvGroups = groups;
+    current.frontendEnvScannedAt = Date.now();
 
     return groups;
   }
